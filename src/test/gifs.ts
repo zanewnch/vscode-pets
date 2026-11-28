@@ -4,6 +4,32 @@ import { Entry, open } from 'yauzl';
 import { Cat } from '../panel/pets/cat';
 
 const pets: { [key: string]: { colors: string[]; states: string[] } } = {
+    // eslint-disable-next-line @typescript-eslint/naming-convention
+    'black-dog': {
+        colors: ['black'],
+        states: [
+            'idle',
+            'lie',
+            'run',
+            'swipe',
+            'walk',
+            'walk_fast',
+            'with_ball',
+        ],
+    },
+    // eslint-disable-next-line @typescript-eslint/naming-convention
+    'pudding-dog': {
+        colors: ['yellow'],
+        states: [
+            'idle',
+            'lie',
+            'run',
+            'swipe',
+            'walk',
+            'walk_fast',
+            'with_ball',
+        ],
+    },
     bunny: {
         colors: ['white', 'purple', 'gray'],
         states: [

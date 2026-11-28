@@ -16,6 +16,8 @@ import {
     ALL_THEMES,
     ALL_COLORS,
     ALL_SCALES,
+    EXCLUSIVE_PETS,
+    EXCLUSIVE_PETS_LABEL,
     PetSpeed,
 } from '../../common/types';
 import {
@@ -27,7 +29,9 @@ import {
 import * as pets from '../../panel/pets';
 import { randomName } from '../../common/names';
 import { PetSpecification } from '../../extension/extension';
+import { BlackDog, BLACK_DOG_NAMES } from '../../panel/pets/blackdog';
 import { Finley } from '../../panel/pets/finley';
+import { PuddingDog, PUDDING_DOG_NAMES } from '../../panel/pets/puddingdog';
 
 function mockPanelWindow() {
     const html = `<!DOCTYPE html>
@@ -697,6 +701,187 @@ suite('Finley Test Suite', () => {
                 vscode.ConfigurationTarget.Global,
             );
         }
+    });
+});
+
+suite('Exclusive Pets (Zane & Luna) Test Suite', () => {
+    const extensionRoot = path.resolve(__dirname, '../../..');
+    const spriteNames = [
+        'idle',
+        'lie',
+        'walk',
+        'walk_fast',
+        'run',
+        'swipe',
+        'with_ball',
+    ];
+
+    function createExclusivePet(
+        petType: PetType.blackDog | PetType.puddingDog,
+        color: PetColor,
+        name: string,
+    ) {
+        const image = document.createElement('img');
+        const speech = document.createElement('div');
+        image.width = 30;
+        const pet = pets.createPet(
+            petType,
+            image,
+            document.createElement('div'),
+            speech,
+            PetSize.small,
+            100,
+            0,
+            path.join(extensionRoot, 'media', petType, color),
+            0,
+            name,
+        );
+        return { pet, image, speech };
+    }
+
+    test('Registers Black Dog and Pudding Dog as Exclusive to Zane and Luna', () => {
+        assert.strictEqual(EXCLUSIVE_PETS_LABEL, 'Exclusive to Zane and Luna');
+        assert.deepStrictEqual(EXCLUSIVE_PETS, [
+            PetType.blackDog,
+            PetType.puddingDog,
+        ]);
+        assert.ok(ALL_PETS.includes(PetType.blackDog));
+        assert.ok(ALL_PETS.includes(PetType.puddingDog));
+        assert.deepStrictEqual(pets.availableColors(PetType.blackDog), [
+            PetColor.black,
+        ]);
+        assert.deepStrictEqual(pets.availableColors(PetType.puddingDog), [
+            PetColor.yellow,
+        ]);
+        assert.ok(BLACK_DOG_NAMES.includes(randomName(PetType.blackDog)));
+        assert.ok(PUDDING_DOG_NAMES.includes(randomName(PetType.puddingDog)));
+    });
+
+    test('Creates BlackDog and PuddingDog instances with exclusive greetings and swipe bubbles', () => {
+        const black = createExclusivePet(
+            PetType.blackDog,
+            PetColor.black,
+            'Zane',
+        );
+        assert.ok(black.pet instanceof BlackDog);
+        assert.strictEqual(black.pet.label, 'black-dog');
+        assert.strictEqual(black.pet.emoji, '🐶');
+        assert.ok(black.pet.hello.includes('Zane and Luna'));
+        black.pet.swipe();
+        black.pet.nextFrame();
+        assert.ok(black.image.src.endsWith('black_swipe_8fps.gif'));
+        assert.strictEqual(black.speech.textContent, '❤️');
+
+        const pudding = createExclusivePet(
+            PetType.puddingDog,
+            PetColor.yellow,
+            'Luna',
+        );
+        assert.ok(pudding.pet instanceof PuddingDog);
+        assert.strictEqual(pudding.pet.label, 'pudding-dog');
+        assert.strictEqual(pudding.pet.emoji, '🍮');
+        assert.ok(pudding.pet.hello.includes('Zane and Luna'));
+        pudding.pet.swipe();
+        pudding.pet.nextFrame();
+        assert.ok(pudding.image.src.endsWith('yellow_swipe_8fps.gif'));
+        assert.strictEqual(pudding.speech.textContent, '🍮❤️');
+    });
+
+    test('Maps ground states to the correct sprites and directions for both exclusive pets', () => {
+        const cases: [PetType.blackDog | PetType.puddingDog, PetColor][] = [
+            [PetType.blackDog, PetColor.black],
+            [PetType.puddingDog, PetColor.yellow],
+        ];
+        const states: [States, string, string][] = [
+            [States.sitIdle, 'idle', 'scaleX(1)'],
+            [States.lie, 'lie', 'scaleX(1)'],
+            [States.walkRight, 'walk', 'scaleX(1)'],
+            [States.walkLeft, 'walk', 'scaleX(-1)'],
+            [States.runRight, 'walk_fast', 'scaleX(1)'],
+            [States.runLeft, 'walk_fast', 'scaleX(-1)'],
+            [States.idleWithBall, 'with_ball', 'scaleX(-1)'],
+        ];
+        for (const [petType, color] of cases) {
+            const { pet, image } = createExclusivePet(petType, color, 'Tester');
+            for (const [state, sprite, direction] of states) {
+                pet.recoverState({ currentStateEnum: state });
+                pet.nextFrame();
+                assert.ok(image.src.endsWith(`${color}_${sprite}_8fps.gif`));
+                assert.strictEqual(image.style.transform, direction);
+            }
+        }
+    });
+
+    test('Ships valid 128x128 GIF89a sprites and 32x32 PNG icons for both exclusive pets', () => {
+        const specs: [string, string][] = [
+            ['black-dog', 'black'],
+            ['pudding-dog', 'yellow'],
+        ];
+        for (const [folder, color] of specs) {
+            const mediaRoot = path.join(extensionRoot, 'media', folder);
+            for (const sprite of spriteNames) {
+                const gif = readFileSync(
+                    path.join(mediaRoot, `${color}_${sprite}_8fps.gif`),
+                );
+                assert.strictEqual(gif.toString('ascii', 0, 6), 'GIF89a');
+                assert.strictEqual(gif.readUInt16LE(6), 128);
+                assert.strictEqual(gif.readUInt16LE(8), 128);
+                assert.ok(gif.includes(Buffer.from('NETSCAPE2.0')));
+            }
+            assert.notDeepStrictEqual(
+                readFileSync(path.join(mediaRoot, `${color}_run_8fps.gif`)),
+                readFileSync(
+                    path.join(mediaRoot, `${color}_walk_fast_8fps.gif`),
+                ),
+            );
+            for (const iconName of ['icon.png', `icon_${color}.png`]) {
+                const icon = readFileSync(path.join(mediaRoot, iconName));
+                assert.strictEqual(icon.toString('ascii', 1, 4), 'PNG');
+                assert.strictEqual(icon.readUInt32BE(16), 32);
+                assert.strictEqual(icon.readUInt32BE(20), 32);
+            }
+        }
+    });
+
+    test('Aligns settings entries and localized Exclusive to Zane and Luna labels', () => {
+        const manifest: {
+            contributes: {
+                configuration: {
+                    properties: Record<
+                        string,
+                        { enum: string[]; enumItemLabels: string[] }
+                    >;
+                }[];
+            };
+        } = JSON.parse(
+            readFileSync(path.join(extensionRoot, 'package.json'), 'utf8'),
+        );
+        const labels: Record<string, string> = JSON.parse(
+            readFileSync(path.join(extensionRoot, 'package.nls.json'), 'utf8'),
+        );
+        const runtimeLabels: Record<string, string> = JSON.parse(
+            readFileSync(
+                path.join(extensionRoot, 'l10n', 'bundle.l10n.json'),
+                'utf8',
+            ),
+        );
+        const property =
+            manifest.contributes.configuration[0].properties[
+                'vscode-pets.petType'
+            ];
+        assert.strictEqual(
+            property.enum.length,
+            property.enumItemLabels.length,
+        );
+        for (const petId of ['black-dog', 'pudding-dog']) {
+            const index = property.enum.indexOf(petId);
+            const key = `vscode-pets.petType.${petId}`;
+            assert.ok(index >= 0);
+            assert.strictEqual(property.enumItemLabels[index], `%${key}%`);
+            assert.ok(labels[key]?.includes('Exclusive to Zane and Luna'));
+            assert.ok(runtimeLabels[petId]);
+        }
+        assert.strictEqual(runtimeLabels['All Pets'], 'All Pets');
     });
 });
 
