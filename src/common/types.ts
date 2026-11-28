@@ -43,6 +43,7 @@ export const enum PetColor {
 }
 
 export const enum PetType {
+    blackDog = 'black-dog',
     bunny = 'bunny',
     cat = 'cat',
     chicken = 'chicken',
@@ -59,6 +60,7 @@ export const enum PetType {
     monkey = 'monkey',
     morph = 'morph',
     panda = 'panda',
+    puddingDog = 'pudding-dog',
     raccoon = 'raccoon',
     rat = 'rat',
     rocky = 'rocky',
@@ -122,7 +124,16 @@ export class WebviewMessage {
     }
 }
 
+export const EXCLUSIVE_PETS: ReadonlyArray<PetType> = [
+    PetType.blackDog,
+    PetType.puddingDog,
+];
+
+export const EXCLUSIVE_PETS_LABEL = 'Exclusive to Zane and Luna';
+
 export const ALL_PETS = [
+    PetType.blackDog,
+    PetType.puddingDog,
     PetType.bunny,
     PetType.cat,
     PetType.chicken,

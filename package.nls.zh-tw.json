@@ -64,6 +64,8 @@
     "vscode-pets.petType.finley": "Finley",
     "vscode-pets.petType.morph": "Morph",
     "vscode-pets.petType.panda": "熊貓",
+    "vscode-pets.petType.black-dog": "小黑狗 (Exclusive to Zane and Luna)",
+    "vscode-pets.petType.pudding-dog": "布丁狗 (Exclusive to Zane and Luna)",
     "vscode-pets.petSize.nano": "最小",
     "vscode-pets.petSize.small": "小",
     "vscode-pets.petSize.medium": "中",

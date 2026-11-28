@@ -11,6 +11,8 @@ import {
     ALL_PETS,
     ALL_SCALES,
     ALL_THEMES,
+    EXCLUSIVE_PETS,
+    EXCLUSIVE_PETS_LABEL,
 } from '../common/types';
 import { randomName } from '../common/names';
 import * as localize from '../common/localize';
@@ -561,15 +563,43 @@ export function activate(context: vscode.ExtensionContext) {
                 await vscode.commands.executeCommand('petsView.focus');
             }
             if (panel) {
-                // Create QuickPick items with proper icon paths
-                const quickPickItems = await Promise.all(
+                const standardPets = ALL_PETS.filter(
+                    (pet) => !EXCLUSIVE_PETS.includes(pet),
+                );
+                const exclusiveQuickPickItems = await Promise.all(
                     localize
-                        .stringListAsQuickPickItemList<PetType>(ALL_PETS)
+                        .stringListAsQuickPickItemList<PetType>([
+                            ...EXCLUSIVE_PETS,
+                        ])
+                        .map(async (qpi) => ({
+                            ...qpi,
+                            description: EXCLUSIVE_PETS_LABEL,
+                            iconPath: await getPetIconPath(qpi.value),
+                        })),
+                );
+                const standardQuickPickItems = await Promise.all(
+                    localize
+                        .stringListAsQuickPickItemList<PetType>(standardPets)
                         .map(async (qpi) => ({
                             ...qpi,
                             iconPath: await getPetIconPath(qpi.value),
                         })),
                 );
+                // Create QuickPick items with Exclusive Zane & Luna section at the top
+                const quickPickItems: Array<
+                    vscode.QuickPickItem & { value?: PetType }
+                > = [
+                    {
+                        label: EXCLUSIVE_PETS_LABEL,
+                        kind: vscode.QuickPickItemKind.Separator,
+                    },
+                    ...exclusiveQuickPickItems,
+                    {
+                        label: vscode.l10n.t('All Pets'),
+                        kind: vscode.QuickPickItemKind.Separator,
+                    },
+                    ...standardQuickPickItems,
+                ];
 
                 const selectedPetType = await vscode.window.showQuickPick(
                     quickPickItems,
@@ -577,14 +607,18 @@ export function activate(context: vscode.ExtensionContext) {
                         placeHolder: vscode.l10n.t('Select a pet'),
                     },
                 );
-                if (selectedPetType === undefined) {
+                if (
+                    selectedPetType === undefined ||
+                    selectedPetType.value === undefined
+                ) {
                     console.log(
                         'Cancelled Spawning Pet - No Pet Type Selected',
                     );
                     return;
                 }
+                const petType = selectedPetType.value;
                 var petColor: PetColor = DEFAULT_COLOR;
-                const possibleColors = availableColors(selectedPetType.value);
+                const possibleColors = availableColors(petType);
 
                 if (possibleColors.length > 1) {
                     const colorQuickPickItems = await Promise.all(
@@ -595,7 +629,7 @@ export function activate(context: vscode.ExtensionContext) {
                             .map(async (qpi) => ({
                                 ...qpi,
                                 iconPath: await getPetIconPath(
-                                    selectedPetType.value,
+                                    petType,
                                     qpi.value,
                                 ),
                             })),
@@ -628,11 +662,11 @@ export function activate(context: vscode.ExtensionContext) {
                 const name = await vscode.window.showInputBox({
                     placeHolder: vscode.l10n.t('Leave blank for a random name'),
                     prompt: vscode.l10n.t('Name your pet'),
-                    value: randomName(selectedPetType.value),
+                    value: randomName(petType),
                 });
                 const spec = new PetSpecification(
                     petColor,
-                    selectedPetType.value,
+                    petType,
                     getConfiguredSize(),
                     name,
                 );

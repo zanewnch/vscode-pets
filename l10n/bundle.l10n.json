@@ -2,6 +2,7 @@
 	"Spawn Pet": "Spawn Pet",
 	"Pet Panel": "Pet Panel",
 	"Select a pet": "Select a pet",
+	"All Pets": "All Pets",
 	"Select a color": "Select a color",
 	"Select a theme": "Select a theme",
 	"A Pet Playground has been created. You can now use the \"Change Theme\" Command to change the theme.": "A Pet Playground has been created. You can now use the \"Change Theme\" Command to change the theme.",
@@ -53,6 +54,7 @@
 	"blue_point": "Blue point",
 
 	"bunny": "Bunny",
+	"black-dog": "Black Dog",
 	"cat": "Cat",
 	"chicken": "Chicken",
 	"clippy": "Clippy",
@@ -67,6 +69,7 @@
 	"mod": "Mod (the .NET bot)",
 	"monkey": "Monkey",
 	"panda": "Panda",
+	"pudding-dog": "Pudding Dog",
 	"rat": "Rat",
 	"raccoon": "Raccoon",
 	"rocky": "Rocky",

@@ -1,3 +1,4 @@
+import { BLACK_DOG_NAMES } from '../panel/pets/blackdog';
 import { BUNNY_NAMES } from '../panel/pets/bunny';
 import { CAT_NAMES } from '../panel/pets/cat';
 import { CHICKEN_NAMES } from '../panel/pets/chicken';
@@ -12,6 +13,7 @@ import { FOX_NAMES } from '../panel/pets/fox';
 import { FROG_NAMES } from '../panel/pets/frog';
 import { MOD_NAMES } from '../panel/pets/mod';
 import { PANDA_NAMES } from '../panel/pets/panda';
+import { PUDDING_DOG_NAMES } from '../panel/pets/puddingdog';
 import { ROCKY_NAMES } from '../panel/pets/rocky';
 import { DUCK_NAMES } from '../panel/pets/rubberduck';
 import { SKELETON_NAMES } from '../panel/pets/skeleton';
@@ -31,6 +33,7 @@ export function randomName(type: PetType): string {
     const collection: ReadonlyArray<string> =
         (
             {
+                [PetType.blackDog]: BLACK_DOG_NAMES,
                 [PetType.bunny]: BUNNY_NAMES,
                 [PetType.cat]: CAT_NAMES,
                 [PetType.chicken]: CHICKEN_NAMES,
@@ -55,6 +58,7 @@ export function randomName(type: PetType): string {
                 [PetType.turtle]: TURTLE_NAMES,
                 [PetType.horse]: HORSE_NAMES,
                 [PetType.panda]: PANDA_NAMES,
+                [PetType.puddingDog]: PUDDING_DOG_NAMES,
                 [PetType.morph]: MORPH_NAMES,
                 [PetType.skeleton]: SKELETON_NAMES,
                 [PetType.monkey]: MONKEY_NAMES,

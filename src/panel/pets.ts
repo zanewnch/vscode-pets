@@ -1,4 +1,5 @@
 import { PetColor, PetSize, PetSpeed, PetType } from '../common/types';
+import { BlackDog } from './pets/blackdog';
 import { Bunny } from './pets/bunny';
 import { Cat } from './pets/cat';
 import { Chicken } from './pets/chicken';
@@ -15,6 +16,7 @@ import { Monkey } from './pets/monkey';
 import { Mod } from './pets/mod';
 import { Morph } from './pets/morph';
 import { Panda } from './pets/panda';
+import { PuddingDog } from './pets/puddingdog';
 import { Rat } from './pets/rat';
 import { Rocky } from './pets/rocky';
 import { RubberDuck } from './pets/rubberduck';
@@ -203,6 +205,8 @@ export function createPet(
     ] = [el, collision, speech, size, left, bottom, petRoot, floor, name];
 
     switch (petType) {
+        case PetType.blackDog:
+            return new BlackDog(...standardPetArguments, PetSpeed.normal);
         case PetType.bunny:
             return new Bunny(...standardPetArguments, PetSpeed.veryFast);
         case PetType.cat:
@@ -251,6 +255,8 @@ export function createPet(
             return new Horse(...standardPetArguments, PetSpeed.normal);
         case PetType.panda:
             return new Panda(...standardPetArguments, PetSpeed.slow);
+        case PetType.puddingDog:
+            return new PuddingDog(...standardPetArguments, PetSpeed.normal);
         case PetType.morph:
             return new Morph(...standardPetArguments, PetSpeed.normal);
         case PetType.skeleton:
@@ -264,6 +270,8 @@ export function createPet(
 
 export function availableColors(petType: PetType): PetColor[] {
     switch (petType) {
+        case PetType.blackDog:
+            return BlackDog.possibleColors;
         case PetType.bunny:
             return Bunny.possibleColors;
         case PetType.cat:
@@ -314,6 +322,8 @@ export function availableColors(petType: PetType): PetColor[] {
             return Horse.possibleColors;
         case PetType.panda:
             return Panda.possibleColors;
+        case PetType.puddingDog:
+            return PuddingDog.possibleColors;
         case PetType.skeleton:
             return Skeleton.possibleColors;
         case PetType.raccoon:

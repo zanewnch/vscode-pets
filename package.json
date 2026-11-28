@@ -286,7 +286,9 @@
                             "deno",
                             "finley",
                             "morph",
-                            "panda"
+                            "panda",
+                            "black-dog",
+                            "pudding-dog"
                         ],
                         "default": "cat",
                         "description": "%vscode-pets.petType.description%",
@@ -317,7 +319,9 @@
                             "%vscode-pets.petType.deno%",
                             "%vscode-pets.petType.finley%",
                             "%vscode-pets.petType.morph%",
-                            "%vscode-pets.petType.panda%"
+                            "%vscode-pets.petType.panda%",
+                            "%vscode-pets.petType.black-dog%",
+                            "%vscode-pets.petType.pudding-dog%"
                         ]
                     },
                     "vscode-pets.petSize": {
@@ -390,6 +394,7 @@
         ]
     },
     "scripts": {
+        "generate:exclusive-pets": "node scripts/generate-exclusive-pets.mjs",
         "generate:finley": "node scripts/generate-finley.mjs",
         "vscode:prepublish": "npm run compile",
         "compile:panel": "webpack",
