@@ -11,6 +11,7 @@ import {
     ChaseState,
     HorizontalDirection,
     FrameResult,
+    getPointerClientX,
 } from './states';
 
 export class InvalidStateError extends Error {
@@ -301,15 +302,7 @@ export abstract class BasePetType implements IPetType {
     }
 
     nextFrame() {
-        if (
-            this.currentState.horizontalDirection === HorizontalDirection.left
-        ) {
-            this.faceLeft();
-        } else if (
-            this.currentState.horizontalDirection === HorizontalDirection.right
-        ) {
-            this.faceRight();
-        }
+        this.faceCurrentFrame();
         this.setAnimation(this.currentState.spriteLabel);
 
         // What's my buddy doing?
@@ -352,6 +345,31 @@ export abstract class BasePetType implements IPetType {
                 this.currentState = resolveState(nextState, this);
                 this.currentStateEnum = nextState;
             }
+        }
+    }
+
+    private faceCurrentFrame() {
+        const pointerX = getPointerClientX();
+        if (
+            pointerX !== undefined &&
+            this.currentStateEnum !== States.chase &&
+            this.currentStateEnum !== States.chaseFriend
+        ) {
+            if (this.left > pointerX) {
+                this.faceLeft();
+            } else {
+                this.faceRight();
+            }
+            return;
+        }
+        if (
+            this.currentState.horizontalDirection === HorizontalDirection.left
+        ) {
+            this.faceLeft();
+        } else if (
+            this.currentState.horizontalDirection === HorizontalDirection.right
+        ) {
+            this.faceRight();
         }
     }
 

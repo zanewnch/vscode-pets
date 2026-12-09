@@ -93,6 +93,16 @@ export enum FrameResult {
     stateCancel,
 }
 
+let pointerClientX: number | undefined;
+
+export function setPointerClientX(clientX: number | undefined): void {
+    pointerClientX = clientX;
+}
+
+export function getPointerClientX(): number | undefined {
+    return pointerClientX;
+}
+
 export class BallState {
     cx: number;
     cy: number;
