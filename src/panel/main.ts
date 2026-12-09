@@ -19,6 +19,7 @@ import {
 } from './pets';
 import { PetElementState, PetPanelState } from './states';
 import { THEMES } from './themes';
+import { formatRollCall } from './vitals';
 import {
     dynamicThrowOff,
     dynamicThrowOn,
@@ -402,7 +403,7 @@ export function petPanelApp(
                 pets.forEach((pet) => {
                     stateApi?.postMessage({
                         command: 'info',
-                        text: `${pet.pet.emoji} ${pet.pet.name} (${pet.color} ${pet.type}): ${pet.pet.hello}`,
+                        text: formatRollCall(pet),
                     });
                 });
                 break;

@@ -1,0 +1,252 @@
+import { BasePetType } from './basepettype';
+import { IPetType, PetInstanceState } from './states';
+
+/** Whole points. 飽食, 精力, and 好感 all use this range and start in the middle. */
+export const VITAL_MIN = 0;
+export const VITAL_MAX = 100;
+export const VITAL_START = 50;
+
+/** 飽食 loses one point per minute of elapsed time. */
+export const SATIETY_MS_PER_POINT = 60_000;
+
+/**
+ * 精力 gains one point per 30s of the lie animation and loses one point
+ * per 30s of walk, walk_fast, or run.
+ */
+export const ENERGY_MS_PER_POINT = 30_000;
+
+/**
+ * A tick is 100ms. Count 精力 only across a short live interval so a
+ * closed panel does not pretend the animation kept playing.
+ */
+export const ENERGY_LIVE_MS = 2_000;
+
+const SATIETY_LABEL = '飽食';
+const ENERGY_LABEL = '精力';
+const AFFECTION_LABEL = '好感';
+
+export interface VitalsRecord {
+    satiety?: number;
+    energy?: number;
+    affection?: number;
+    vitalsUpdatedAt?: number;
+    satietyProgressMs?: number;
+    energyProgressMs?: number;
+    energyProgressSign?: number;
+}
+
+type EnergySign = -1 | 0 | 1;
+
+function clampVital(value: number): number {
+    if (!Number.isFinite(value)) {
+        return VITAL_START;
+    }
+    return Math.min(VITAL_MAX, Math.max(VITAL_MIN, Math.trunc(value)));
+}
+
+function isStoredVital(value: number | undefined): value is number {
+    return typeof value === 'number' && Number.isFinite(value);
+}
+
+function progressMs(value: number | undefined): number {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+        return 0;
+    }
+    return value;
+}
+
+function asEnergySign(value: number | undefined): EnergySign {
+    if (value === -1 || value === 1) {
+        return value;
+    }
+    return 0;
+}
+
+/** lie restores 精力. walk, walk_fast, and run spend it. */
+function spriteEnergySign(sprite: string): EnergySign {
+    if (sprite === 'lie') {
+        return 1;
+    }
+    if (sprite === 'walk' || sprite === 'walk_fast' || sprite === 'run') {
+        return -1;
+    }
+    return 0;
+}
+
+/**
+ * 飽食, 精力, and 好感 for one 小黑狗 or 布丁狗.
+ * 好感 is stored and shown. Nothing in this slice changes it.
+ */
+export class PetVitals {
+    satiety = VITAL_START;
+    energy = VITAL_START;
+    affection = VITAL_START;
+
+    private updatedAt: number;
+    private satietyMs = 0;
+    private energyMs = 0;
+    private energySign: EnergySign = 0;
+
+    constructor(now = Date.now()) {
+        this.updatedAt = now;
+    }
+
+    /**
+     * Account for time since the last observation.
+     * 飽食 uses the full gap. 精力 uses at most ENERGY_LIVE_MS of `sprite`.
+     */
+    observe(sprite: string, now = Date.now()): void {
+        if (!(now > this.updatedAt)) {
+            return;
+        }
+        const elapsed = now - this.updatedAt;
+        this.updatedAt = now;
+        this.advance(elapsed, sprite);
+    }
+
+    /**
+     * Move the numbers by a known duration.
+     * `elapsedMs` always reduces 飽食.
+     * `energyMs` is how long `sprite` played. Omit it to count only a live tick.
+     */
+    advance(elapsedMs: number, sprite: string, energyMs?: number): void {
+        const satietyElapsed = Math.max(0, elapsedMs);
+        const played =
+            energyMs === undefined
+                ? Math.min(satietyElapsed, ENERGY_LIVE_MS)
+                : Math.max(0, energyMs);
+        this.addSatiety(satietyElapsed);
+        this.addEnergy(sprite, played);
+    }
+
+    restore(state: VitalsRecord, now = Date.now()): void {
+        const hasStoredVitals =
+            isStoredVital(state.satiety) ||
+            isStoredVital(state.energy) ||
+            isStoredVital(state.affection) ||
+            (typeof state.vitalsUpdatedAt === 'number' &&
+                Number.isFinite(state.vitalsUpdatedAt));
+        // Animation recovery must not wipe numbers that were not saved.
+        if (!hasStoredVitals) {
+            return;
+        }
+        if (isStoredVital(state.satiety)) {
+            this.satiety = clampVital(state.satiety);
+        }
+        if (isStoredVital(state.energy)) {
+            this.energy = clampVital(state.energy);
+        }
+        if (isStoredVital(state.affection)) {
+            this.affection = clampVital(state.affection);
+        }
+        this.satietyMs = progressMs(state.satietyProgressMs);
+        this.energyMs = progressMs(state.energyProgressMs);
+        this.energySign = asEnergySign(state.energyProgressSign);
+        this.foldSatiety();
+        this.foldEnergy();
+        if (
+            typeof state.vitalsUpdatedAt === 'number' &&
+            Number.isFinite(state.vitalsUpdatedAt)
+        ) {
+            this.addSatiety(now - state.vitalsUpdatedAt);
+        }
+        this.updatedAt = now;
+    }
+
+    snapshot(): VitalsRecord {
+        return {
+            satiety: this.satiety,
+            energy: this.energy,
+            affection: this.affection,
+            vitalsUpdatedAt: this.updatedAt,
+            satietyProgressMs: this.satietyMs,
+            energyProgressMs: this.energyMs,
+            energyProgressSign: this.energySign,
+        };
+    }
+
+    private addSatiety(elapsedMs: number): void {
+        if (elapsedMs <= 0) {
+            return;
+        }
+        this.satietyMs += elapsedMs;
+        this.foldSatiety();
+    }
+
+    private addEnergy(sprite: string, elapsedMs: number): void {
+        if (elapsedMs <= 0) {
+            return;
+        }
+        const sign = spriteEnergySign(sprite);
+        if (sign === 0) {
+            return;
+        }
+        if (sign !== this.energySign) {
+            this.energySign = sign;
+            this.energyMs = 0;
+        }
+        this.energyMs += elapsedMs;
+        this.foldEnergy();
+    }
+
+    private foldSatiety(): void {
+        const points = Math.floor(this.satietyMs / SATIETY_MS_PER_POINT);
+        if (points <= 0) {
+            return;
+        }
+        this.satietyMs -= points * SATIETY_MS_PER_POINT;
+        this.satiety = clampVital(this.satiety - points);
+    }
+
+    private foldEnergy(): void {
+        const points = Math.floor(this.energyMs / ENERGY_MS_PER_POINT);
+        if (points <= 0 || this.energySign === 0) {
+            return;
+        }
+        this.energyMs -= points * ENERGY_MS_PER_POINT;
+        this.energy = clampVital(this.energy + points * this.energySign);
+    }
+}
+
+export function hasVitals(
+    pet: IPetType,
+): pet is IPetType & { vitals: PetVitals } {
+    const candidate = pet as IPetType & { vitals?: PetVitals };
+    return candidate.vitals instanceof PetVitals;
+}
+
+/** Roll call line. Greeting text stays intact; dogs gain the three numbers. */
+export function formatRollCall(pet: {
+    color: string;
+    type: string;
+    pet: IPetType;
+}): string {
+    const greeting = `${pet.pet.emoji} ${pet.pet.name} (${pet.color} ${pet.type}): ${pet.pet.hello}`;
+    if (!hasVitals(pet.pet)) {
+        return greeting;
+    }
+    const vitals = pet.pet.vitals;
+    return `${greeting} ${SATIETY_LABEL} ${vitals.satiety} ${ENERGY_LABEL} ${vitals.energy} ${AFFECTION_LABEL} ${vitals.affection}`;
+}
+
+/** 小黑狗 and 布丁狗. Other pets do not carry these numbers. */
+export abstract class VitalsPet extends BasePetType {
+    readonly vitals = new PetVitals();
+
+    nextFrame() {
+        this.vitals.observe(this.currentState.spriteLabel);
+        super.nextFrame();
+    }
+
+    getState(): PetInstanceState {
+        return {
+            ...super.getState(),
+            ...this.vitals.snapshot(),
+        };
+    }
+
+    recoverState(state: PetInstanceState) {
+        super.recoverState(state);
+        this.vitals.restore(state);
+    }
+}
