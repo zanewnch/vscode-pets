@@ -49,8 +49,9 @@ export class PetInstanceState {
     // Bookkeeping so a reload keeps counting the same minute.
     vitalsUpdatedAt?: number;
     satietyProgressMs?: number;
-    energyProgressMs?: number;
-    energyProgressSign?: number;
+    // Leftover lie and walk time are kept apart, so a short lie still adds up.
+    lieProgressMs?: number;
+    moveProgressMs?: number;
 }
 
 export class PetElementState {

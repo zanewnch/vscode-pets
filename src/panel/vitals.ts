@@ -31,11 +31,9 @@ export interface VitalsRecord {
     affection?: number;
     vitalsUpdatedAt?: number;
     satietyProgressMs?: number;
-    energyProgressMs?: number;
-    energyProgressSign?: number;
+    lieProgressMs?: number;
+    moveProgressMs?: number;
 }
-
-type EnergySign = -1 | 0 | 1;
 
 function clampVital(value: number): number {
     if (!Number.isFinite(value)) {
@@ -55,22 +53,15 @@ function progressMs(value: number | undefined): number {
     return value;
 }
 
-function asEnergySign(value: number | undefined): EnergySign {
-    if (value === -1 || value === 1) {
-        return value;
-    }
-    return 0;
-}
-
-/** lie restores 精力. walk, walk_fast, and run spend it. */
-function spriteEnergySign(sprite: string): EnergySign {
+/** lie restores 精力. walk, walk_fast, and run spend it. Other sprites do neither. */
+function energyBucket(sprite: string): 'lie' | 'move' | 'none' {
     if (sprite === 'lie') {
-        return 1;
+        return 'lie';
     }
     if (sprite === 'walk' || sprite === 'walk_fast' || sprite === 'run') {
-        return -1;
+        return 'move';
     }
-    return 0;
+    return 'none';
 }
 
 /**
@@ -84,8 +75,8 @@ export class PetVitals {
 
     private updatedAt: number;
     private satietyMs = 0;
-    private energyMs = 0;
-    private energySign: EnergySign = 0;
+    private lieMs = 0;
+    private moveMs = 0;
 
     constructor(now = Date.now()) {
         this.updatedAt = now;
@@ -119,6 +110,19 @@ export class PetVitals {
         this.addEnergy(sprite, played);
     }
 
+    /**
+     * 飽食 keeps falling while the panel is hidden and not ticking.
+     * 精力 does not change: the animation was not playing.
+     */
+    catchUpSatiety(now = Date.now()): void {
+        if (!(now > this.updatedAt)) {
+            return;
+        }
+        const elapsed = now - this.updatedAt;
+        this.updatedAt = now;
+        this.addSatiety(elapsed);
+    }
+
     restore(state: VitalsRecord, now = Date.now()): void {
         const hasStoredVitals =
             isStoredVital(state.satiety) ||
@@ -140,10 +144,11 @@ export class PetVitals {
             this.affection = clampVital(state.affection);
         }
         this.satietyMs = progressMs(state.satietyProgressMs);
-        this.energyMs = progressMs(state.energyProgressMs);
-        this.energySign = asEnergySign(state.energyProgressSign);
+        this.lieMs = progressMs(state.lieProgressMs);
+        this.moveMs = progressMs(state.moveProgressMs);
         this.foldSatiety();
-        this.foldEnergy();
+        this.foldLie();
+        this.foldMove();
         if (
             typeof state.vitalsUpdatedAt === 'number' &&
             Number.isFinite(state.vitalsUpdatedAt)
@@ -160,8 +165,8 @@ export class PetVitals {
             affection: this.affection,
             vitalsUpdatedAt: this.updatedAt,
             satietyProgressMs: this.satietyMs,
-            energyProgressMs: this.energyMs,
-            energyProgressSign: this.energySign,
+            lieProgressMs: this.lieMs,
+            moveProgressMs: this.moveMs,
         };
     }
 
@@ -177,16 +182,16 @@ export class PetVitals {
         if (elapsedMs <= 0) {
             return;
         }
-        const sign = spriteEnergySign(sprite);
-        if (sign === 0) {
+        const bucket = energyBucket(sprite);
+        if (bucket === 'lie') {
+            this.lieMs += elapsedMs;
+            this.foldLie();
             return;
         }
-        if (sign !== this.energySign) {
-            this.energySign = sign;
-            this.energyMs = 0;
+        if (bucket === 'move') {
+            this.moveMs += elapsedMs;
+            this.foldMove();
         }
-        this.energyMs += elapsedMs;
-        this.foldEnergy();
     }
 
     private foldSatiety(): void {
@@ -198,13 +203,22 @@ export class PetVitals {
         this.satiety = clampVital(this.satiety - points);
     }
 
-    private foldEnergy(): void {
-        const points = Math.floor(this.energyMs / ENERGY_MS_PER_POINT);
-        if (points <= 0 || this.energySign === 0) {
+    private foldLie(): void {
+        const points = Math.floor(this.lieMs / ENERGY_MS_PER_POINT);
+        if (points <= 0) {
             return;
         }
-        this.energyMs -= points * ENERGY_MS_PER_POINT;
-        this.energy = clampVital(this.energy + points * this.energySign);
+        this.lieMs -= points * ENERGY_MS_PER_POINT;
+        this.energy = clampVital(this.energy + points);
+    }
+
+    private foldMove(): void {
+        const points = Math.floor(this.moveMs / ENERGY_MS_PER_POINT);
+        if (points <= 0) {
+            return;
+        }
+        this.moveMs -= points * ENERGY_MS_PER_POINT;
+        this.energy = clampVital(this.energy - points);
     }
 }
 
@@ -227,6 +241,24 @@ export function formatRollCall(pet: {
     }
     const vitals = pet.pet.vitals;
     return `${greeting} ${SATIETY_LABEL} ${vitals.satiety} ${ENERGY_LABEL} ${vitals.energy} ${AFFECTION_LABEL} ${vitals.affection}`;
+}
+
+/**
+ * Showing the numbers counts 飽食 for the time since the last tick.
+ * A hidden panel does not tick, so this is what keeps 飽食 moving.
+ */
+export function rollCallLine(
+    pet: {
+        color: string;
+        type: string;
+        pet: IPetType;
+    },
+    now = Date.now(),
+): string {
+    if (hasVitals(pet.pet)) {
+        pet.pet.vitals.catchUpSatiety(now);
+    }
+    return formatRollCall(pet);
 }
 
 /** 小黑狗 and 布丁狗. Other pets do not carry these numbers. */

@@ -9,6 +9,7 @@ import {
     ENERGY_LIVE_MS,
     ENERGY_MS_PER_POINT,
     formatRollCall,
+    rollCallLine,
     PetVitals,
     SATIETY_MS_PER_POINT,
     VITAL_MAX,
@@ -121,6 +122,24 @@ suite('Dog vitals', () => {
         const tired = new PetVitals(0);
         tired.advance(0, 'run', ENERGY_MS_PER_POINT * (VITAL_START + 5));
         assert.strictEqual(tired.energy, VITAL_MIN);
+
+        // lie lasts about five seconds, then the dog walks. Leftover time
+        // from each animation still counts.
+        const bursts = new PetVitals(0);
+        const lieBurst = 5_000;
+        for (let i = 0; i < ENERGY_MS_PER_POINT / lieBurst; i++) {
+            bursts.advance(0, 'lie', lieBurst);
+            bursts.advance(0, 'walk', 1_000);
+        }
+        assert.strictEqual(bursts.energy, VITAL_START + 1);
+        bursts.advance(0, 'idle', 0);
+        bursts.advance(0, 'swipe', 0);
+        bursts.advance(0, 'with_ball', 0);
+        bursts.advance(0, 'walk_fast', ENERGY_MS_PER_POINT - 6_000);
+        assert.strictEqual(bursts.energy, VITAL_START);
+        bursts.advance(0, 'run', 1_000);
+        assert.strictEqual(bursts.energy, VITAL_START);
+        assert.strictEqual(bursts.affection, VITAL_START);
     });
 
     test('a closed panel lowers 飽食 only, and 好感 round-trips', () => {
@@ -245,6 +264,57 @@ suite('Dog vitals', () => {
                 type: PetType.cat,
                 pet: cat.pet,
             }),
+            '🐱 Whiskers (brown cat): brrr... Meow!',
+        );
+    });
+
+    test('roll call counts 飽食 for the time the panel was hidden', () => {
+        const start = 2_000_000;
+        const hidden = new PetVitals(start);
+        hidden.advance(0, 'lie', 5_000);
+        hidden.catchUpSatiety(start + 2 * SATIETY_MS_PER_POINT);
+        assert.strictEqual(hidden.satiety, VITAL_START - 2);
+        assert.strictEqual(hidden.energy, VITAL_START);
+        assert.strictEqual(hidden.affection, VITAL_START);
+        hidden.catchUpSatiety(start + 2 * SATIETY_MS_PER_POINT);
+        assert.strictEqual(hidden.satiety, VITAL_START - 2);
+        hidden.advance(0, 'lie', ENERGY_MS_PER_POINT - 5_000);
+        assert.strictEqual(hidden.energy, VITAL_START + 1);
+
+        const black = createPet(PetType.blackDog, PetColor.black, 'Zane');
+        const view = {
+            color: PetColor.black,
+            type: PetType.blackDog,
+            pet: black.pet,
+        };
+        const storedAt = asDog(black.pet).vitals.snapshot().vitalsUpdatedAt;
+        if (storedAt === undefined) {
+            throw new Error('missing vitals clock');
+        }
+        const line = rollCallLine(view, storedAt + 3 * SATIETY_MS_PER_POINT);
+        assert.strictEqual(asDog(black.pet).vitals.satiety, VITAL_START - 3);
+        assert.strictEqual(asDog(black.pet).vitals.energy, VITAL_START);
+        assert.strictEqual(asDog(black.pet).vitals.affection, VITAL_START);
+        assert.strictEqual(black.pet.hello, BLACK_HELLO);
+        assert.strictEqual(
+            line,
+            `🐶 Zane (black black-dog): ${BLACK_HELLO} 飽食 47 精力 50 好感 50`,
+        );
+        assert.strictEqual(
+            rollCallLine(view, storedAt + 3 * SATIETY_MS_PER_POINT),
+            line,
+        );
+
+        const cat = createPet(PetType.cat, PetColor.brown, 'Whiskers');
+        assert.strictEqual(
+            rollCallLine(
+                {
+                    color: PetColor.brown,
+                    type: PetType.cat,
+                    pet: cat.pet,
+                },
+                storedAt + 3 * SATIETY_MS_PER_POINT,
+            ),
             '🐱 Whiskers (brown cat): brrr... Meow!',
         );
     });
