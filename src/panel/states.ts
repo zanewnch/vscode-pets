@@ -82,6 +82,7 @@ export const enum States {
     idleWithBall = 'idle-with-ball',
     chase = 'chase',
     chaseFriend = 'chase-friend',
+    chaseCursor = 'chase-cursor',
     standRight = 'stand-right',
     standLeft = 'stand-left',
 }
@@ -368,6 +369,45 @@ export class ChaseState implements IState {
             this.canvas.style.display = 'none';
             this.ballState.paused = true;
             return FrameResult.stateComplete;
+        }
+        return FrameResult.stateContinue;
+    }
+}
+
+const CURSOR_BESIDE_PX = 15;
+
+export class ChaseCursorState implements IState {
+    label = States.chaseCursor;
+    spriteLabel = 'run';
+    horizontalDirection = HorizontalDirection.left;
+    pet: IPetType;
+    private lastTargetX: number | undefined;
+
+    constructor(pet: IPetType) {
+        this.pet = pet;
+    }
+
+    nextFrame(): FrameResult {
+        const targetX = getPointerClientX();
+        if (targetX === undefined) {
+            return FrameResult.stateCancel;
+        }
+        this.horizontalDirection =
+            this.pet.left > targetX
+                ? HorizontalDirection.left
+                : HorizontalDirection.right;
+        const xUnchanged = this.lastTargetX === targetX;
+        const beside = Math.abs(this.pet.left - targetX) <= CURSOR_BESIDE_PX;
+        this.lastTargetX = targetX;
+        if (xUnchanged && beside) {
+            this.spriteLabel = 'lie';
+            return FrameResult.stateContinue;
+        }
+        this.spriteLabel = 'run';
+        if (this.pet.left > targetX) {
+            this.pet.positionLeft(this.pet.left - this.pet.speed);
+        } else {
+            this.pet.positionLeft(this.pet.left + this.pet.speed);
         }
         return FrameResult.stateContinue;
     }

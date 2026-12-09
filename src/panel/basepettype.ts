@@ -9,6 +9,7 @@ import {
     isStateAboveGround,
     BallState,
     ChaseState,
+    ChaseCursorState,
     HorizontalDirection,
     FrameResult,
     getPointerClientX,
@@ -37,6 +38,8 @@ export abstract class BasePetType implements IPetType {
     currentStateEnum: States;
     holdState: IState | undefined;
     holdStateEnum: States | undefined;
+    private wanderState: IState | undefined;
+    private wanderStateEnum: States | undefined;
     private el: HTMLImageElement;
     private collision: HTMLDivElement;
     private speech: HTMLDivElement;
@@ -163,9 +166,15 @@ export abstract class BasePetType implements IPetType {
     }
 
     getState(): PetInstanceState {
-        // Temporary states puts the real state in holdStateEnum which is not persisted
+        // Swipe keeps the interrupted state in holdStateEnum.
+        // Cursor chase keeps the wander state and is not in the sequence.
+        const wandered =
+            this.currentStateEnum === States.chaseCursor
+                ? this.wanderStateEnum
+                : undefined;
         return {
-            currentStateEnum: this.holdStateEnum ?? this.currentStateEnum,
+            currentStateEnum:
+                this.holdStateEnum ?? wandered ?? this.currentStateEnum,
         };
     }
 
@@ -233,7 +242,10 @@ export abstract class BasePetType implements IPetType {
     }
 
     get canSwipe() {
-        return !isStateAboveGround(this.currentStateEnum);
+        return (
+            !isStateAboveGround(this.currentStateEnum) &&
+            this.currentStateEnum !== States.chaseCursor
+        );
     }
 
     get canChase() {
@@ -321,6 +333,8 @@ export abstract class BasePetType implements IPetType {
             }
         }
 
+        this.maybeStartCursorChase();
+
         var frameResult = this.currentState.nextFrame();
         if (frameResult === FrameResult.stateComplete) {
             // If recovering from swipe..
@@ -344,8 +358,48 @@ export abstract class BasePetType implements IPetType {
                 var nextState = this.chooseNextState(States.idleWithBall);
                 this.currentState = resolveState(nextState, this);
                 this.currentStateEnum = nextState;
+            } else if (this.currentStateEnum === States.chaseCursor) {
+                this.resumeWander();
             }
         }
+    }
+
+    private maybeStartCursorChase() {
+        if (getPointerClientX() === undefined || !this.canChase) {
+            return;
+        }
+        if (
+            this.currentStateEnum === States.chase ||
+            this.currentStateEnum === States.chaseFriend ||
+            this.currentStateEnum === States.swipe ||
+            this.currentStateEnum === States.chaseCursor
+        ) {
+            return;
+        }
+        this.wanderState = this.currentState;
+        this.wanderStateEnum = this.currentStateEnum;
+        this.currentStateEnum = States.chaseCursor;
+        this.currentState = new ChaseCursorState(this);
+    }
+
+    private resumeWander() {
+        const saved = this.wanderState;
+        const savedEnum = this.wanderStateEnum;
+        this.wanderState = undefined;
+        this.wanderStateEnum = undefined;
+        if (
+            saved &&
+            savedEnum &&
+            this.sequence.sequenceStates.some(
+                (node) => node.state === savedEnum,
+            )
+        ) {
+            this.currentState = saved;
+            this.currentStateEnum = savedEnum;
+            return;
+        }
+        this.currentStateEnum = this.sequence.startingState;
+        this.currentState = resolveState(this.currentStateEnum, this);
     }
 
     private faceCurrentFrame() {
