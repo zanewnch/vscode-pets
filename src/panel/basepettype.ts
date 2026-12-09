@@ -275,6 +275,12 @@ export abstract class BasePetType implements IPetType {
         return !isStateAboveGround(this.currentStateEnum) && this.isMoving;
     }
 
+    get hasLie(): boolean {
+        return this.sequence.sequenceStates.some(
+            (node) => node.state === States.lie,
+        );
+    }
+
     showSpeechBubble(message: string, duration: number = 3000) {
         this.speech.innerHTML = message;
         this.speech.style.display = 'block';

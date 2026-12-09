@@ -6,6 +6,7 @@ export interface IPetType {
     // Special methods for actions
     canSwipe: boolean;
     canChase: boolean;
+    hasLie: boolean;
     swipe(): void;
     chase(ballState: BallState, canvas: HTMLCanvasElement): void;
     speed: number;
@@ -401,15 +402,21 @@ export class ChaseCursorState implements IState {
         const beside = Math.abs(this.pet.left - targetX) <= CURSOR_BESIDE_PX;
         this.lastTargetX = targetX;
         if (xUnchanged && beside) {
-            this.spriteLabel = 'lie';
+            this.spriteLabel = this.pet.hasLie ? 'lie' : 'idle';
             return FrameResult.stateContinue;
         }
         this.spriteLabel = 'run';
-        if (this.pet.left > targetX) {
-            this.pet.positionLeft(this.pet.left - this.pet.speed);
-        } else {
-            this.pet.positionLeft(this.pet.left + this.pet.speed);
-        }
+        const minLeft = this.pet.surface.left;
+        const maxLeft = Math.max(
+            minLeft,
+            this.pet.surface.right - this.pet.width,
+        );
+        const stepped =
+            this.pet.left > targetX
+                ? this.pet.left - this.pet.speed
+                : this.pet.left + this.pet.speed;
+        const nextLeft = Math.min(Math.max(stepped, minLeft), maxLeft);
+        this.pet.positionLeft(nextLeft);
         return FrameResult.stateContinue;
     }
 }
