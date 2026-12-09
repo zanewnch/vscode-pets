@@ -17,11 +17,7 @@ import {
     availableColors,
     InvalidPetException,
 } from './pets';
-import {
-    PetElementState,
-    PetPanelState,
-    setPointerClientX,
-} from './states';
+import { PetElementState, PetPanelState, setPointerClientX } from './states';
 import { THEMES } from './themes';
 import {
     dynamicThrowOff,
@@ -78,6 +74,7 @@ function addPetToPanel(
     floor: number,
     name: string,
     stateApi?: VscodeStateApi,
+    allowInitialLedge = false,
 ): PetElement {
     var petSpriteElement: HTMLImageElement = document.createElement('img');
     petSpriteElement.className = 'pet';
@@ -116,6 +113,7 @@ function addPetToPanel(
             floor,
             name,
         );
+        newPet.considerLedge(allowInitialLedge);
         petCounter++;
         startAnimations(collisionElement, newPet, stateApi);
     } catch (e: any) {
@@ -323,6 +321,7 @@ export function petPanelApp(
                 floor,
                 randomName(petType),
                 stateApi,
+                true,
             ),
         );
         saveState(stateApi);
@@ -399,6 +398,7 @@ export function petPanelApp(
                         floor,
                         message.name ?? randomName(message.type),
                         stateApi,
+                        true,
                     ),
                 );
                 saveState(stateApi);

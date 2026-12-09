@@ -27,6 +27,8 @@ export interface IPetType {
     positionLeft(left: number): void;
     width: number;
     floor: number;
+    surface: { left: number; right: number; bottom: number };
+    considerLedge(allowInitialPlacement: boolean): void;
 
     // Friends API
     name: string;
@@ -263,21 +265,19 @@ export class WalkRightState implements IState {
     pet: IPetType;
     spriteLabel = 'walk';
     horizontalDirection = HorizontalDirection.right;
-    leftBoundary: number;
     speedMultiplier = 1;
     idleCounter: number;
     holdTime = 60;
 
     constructor(pet: IPetType) {
-        this.leftBoundary = Math.floor(window.innerWidth * 0.95);
         this.pet = pet;
         this.idleCounter = 0;
     }
 
     nextFrame(): FrameResult {
         this.idleCounter++;
+        const maxRight = this.pet.surface.right - this.pet.width;
         const newLeft = this.pet.left + this.pet.speed * this.speedMultiplier;
-        const maxRight = this.leftBoundary - this.pet.width;
         this.pet.positionLeft(newLeft > maxRight ? maxRight : newLeft);
         if (this.pet.isMoving && this.pet.left >= maxRight) {
             return FrameResult.stateComplete;
@@ -304,9 +304,10 @@ export class WalkLeftState implements IState {
 
     nextFrame(): FrameResult {
         this.idleCounter++;
+        const minLeft = this.pet.surface.left;
         const newLeft = this.pet.left - this.pet.speed * this.speedMultiplier;
-        this.pet.positionLeft(newLeft < 0 ? 0 : newLeft);
-        if (this.pet.isMoving && this.pet.left <= 0) {
+        this.pet.positionLeft(newLeft < minLeft ? minLeft : newLeft);
+        if (this.pet.isMoving && this.pet.left <= minLeft) {
             return FrameResult.stateComplete;
         } else if (!this.pet.isMoving && this.idleCounter > this.holdTime) {
             return FrameResult.stateComplete;

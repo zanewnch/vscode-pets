@@ -14,6 +14,7 @@ import {
     FrameResult,
     getPointerClientX,
 } from './states';
+import { floorSurface, LEDGE, mayStandOnLedge } from './ledge';
 
 export class InvalidStateError extends Error {
     fromState: States;
@@ -40,6 +41,7 @@ export abstract class BasePetType implements IPetType {
     holdStateEnum: States | undefined;
     private wanderState: IState | undefined;
     private wanderStateEnum: States | undefined;
+    private _onLedge = false;
     private el: HTMLImageElement;
     private collision: HTMLDivElement;
     private speech: HTMLDivElement;
@@ -160,6 +162,27 @@ export abstract class BasePetType implements IPetType {
         return this._floor;
     }
 
+    get surface() {
+        if (this._onLedge) {
+            return LEDGE;
+        }
+        return floorSurface(this._floor);
+    }
+
+    considerLedge(allowInitialPlacement: boolean): void {
+        if (!mayStandOnLedge(this.label)) {
+            return;
+        }
+        const inside =
+            allowInitialPlacement &&
+            this._left >= LEDGE.left &&
+            this._left < LEDGE.right;
+        if (this._bottom === LEDGE.bottom || inside) {
+            this._onLedge = true;
+            this.positionBottom(LEDGE.bottom);
+        }
+    }
+
     get hello(): string {
         // return the sound of the name of the animal
         return ` says hello 👋!`;
@@ -235,9 +258,9 @@ export abstract class BasePetType implements IPetType {
         this.currentState = resolveState(this.currentStateEnum, this);
 
         if (!isStateAboveGround(this.currentStateEnum)) {
-            // Reset the bottom of the sprite to the floor as the theme
-            // has likely changed.
-            this.positionBottom(this.floor);
+            // Floor pets follow the theme floor. A pet already on the ledge
+            // keeps that surface instead of dropping.
+            this.positionBottom(this.surface.bottom);
         }
     }
 
@@ -346,7 +369,7 @@ export abstract class BasePetType implements IPetType {
                 return;
             }
 
-            var nextState = this.chooseNextState(this.currentStateEnum);
+            var nextState = this.nextStateAfter(this.currentStateEnum);
             this.currentState = resolveState(nextState, this);
             this.currentStateEnum = nextState;
         } else if (frameResult === FrameResult.stateCancel) {
@@ -362,6 +385,56 @@ export abstract class BasePetType implements IPetType {
                 this.resumeWander();
             }
         }
+    }
+
+    private nextStateAfter(fromState: States): States {
+        if (
+            this.isGroundLocomotion(fromState) &&
+            this.reachedLedgeEndAwayFromLeftWall()
+        ) {
+            return this.sitOrTurn(fromState);
+        }
+        return this.chooseNextState(fromState);
+    }
+
+    private isGroundLocomotion(state: States): boolean {
+        return (
+            state === States.walkLeft ||
+            state === States.walkRight ||
+            state === States.runLeft ||
+            state === States.runRight
+        );
+    }
+
+    private reachedLedgeEndAwayFromLeftWall(): boolean {
+        if (!this._onLedge) {
+            return false;
+        }
+        const surface = this.surface;
+        const atLeft = this.left <= surface.left;
+        const atRight = this.left + this.width >= surface.right;
+        if (atLeft && surface.left <= 0) {
+            return false;
+        }
+        return atLeft || atRight;
+    }
+
+    private sitOrTurn(fromState: States): States {
+        const goingLeft =
+            fromState === States.walkLeft || fromState === States.runLeft;
+        const candidates = [
+            States.sitIdle,
+            goingLeft ? States.walkRight : States.walkLeft,
+            goingLeft ? States.runRight : States.runLeft,
+        ];
+        const options = candidates.filter((state) =>
+            this.sequence.sequenceStates.some((node) => node.state === state),
+        );
+        if (options.length === 0) {
+            return this.sequence.startingState;
+        }
+        const idx = Math.floor(Math.random() * options.length);
+        return options[idx];
     }
 
     private maybeStartCursorChase() {
