@@ -399,13 +399,7 @@ export class ChaseCursorState implements IState {
                 ? HorizontalDirection.left
                 : HorizontalDirection.right;
         const xUnchanged = this.lastTargetX === targetX;
-        const beside = Math.abs(this.pet.left - targetX) <= CURSOR_BESIDE_PX;
         this.lastTargetX = targetX;
-        if (xUnchanged && beside) {
-            this.spriteLabel = this.pet.hasLie ? 'lie' : 'idle';
-            return FrameResult.stateContinue;
-        }
-        this.spriteLabel = 'run';
         const minLeft = this.pet.surface.left;
         const maxLeft = Math.max(
             minLeft,
@@ -416,6 +410,13 @@ export class ChaseCursorState implements IState {
                 ? this.pet.left - this.pet.speed
                 : this.pet.left + this.pet.speed;
         const nextLeft = Math.min(Math.max(stepped, minLeft), maxLeft);
+        const beside = Math.abs(this.pet.left - targetX) <= CURSOR_BESIDE_PX;
+        const blocked = nextLeft === this.pet.left;
+        if (xUnchanged && (beside || blocked)) {
+            this.spriteLabel = this.pet.hasLie ? 'lie' : 'idle';
+            return FrameResult.stateContinue;
+        }
+        this.spriteLabel = 'run';
         this.pet.positionLeft(nextLeft);
         return FrameResult.stateContinue;
     }
