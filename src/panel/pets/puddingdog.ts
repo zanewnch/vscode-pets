@@ -69,7 +69,10 @@ export class PuddingDog extends BasePetType {
     }
 
     swipe() {
-        if (this.currentStateEnum === States.swipe) {
+        if (
+            this.currentStateEnum === States.swipe ||
+            this.currentStateEnum === States.writingNotice
+        ) {
             return;
         }
         this.holdState = this.currentState;
