@@ -586,7 +586,8 @@ export abstract class BasePetType implements IPetType {
             this.currentStateEnum === States.chase ||
             this.currentStateEnum === States.chaseFriend ||
             this.currentStateEnum === States.swipe ||
-            this.currentStateEnum === States.chaseCursor
+            this.currentStateEnum === States.chaseCursor ||
+            this.currentStateEnum === States.writingNotice
         ) {
             return;
         }
