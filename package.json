@@ -45,6 +45,7 @@
         "onCommand:vscode-pets.export-pet-list",
         "onCommand:vscode-pets.import-pet-list",
         "onCommand:vscode-pets.change-theme",
+        "onCommand:vscode-pets.desk-event",
         "onWebviewPanel:petCoding",
         "onView:explorer",
         "onView:petsView",
@@ -65,6 +66,12 @@
             ]
         },
         "menus": {
+            "commandPalette": [
+                {
+                    "command": "vscode-pets.desk-event",
+                    "when": "false"
+                }
+            ],
             "view/title": [
                 {
                     "command": "vscode-pets.spawn-pet",
@@ -153,6 +160,11 @@
             {
                 "command": "vscode-pets.roll-call",
                 "title": "%vscode-pets.roll-call.title%",
+                "category": "Pet Coding"
+            },
+            {
+                "command": "vscode-pets.desk-event",
+                "title": "Desk event",
                 "category": "Pet Coding"
             },
             {

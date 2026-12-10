@@ -49,6 +49,16 @@ export function notifyEditorTextChanged(): void {
         pet.pet.noticeEditorWriting();
     });
 }
+
+export function applyDeskSignalToDogs(
+    signal: string,
+    text?: string,
+    onChoice?: (choice: string) => void,
+): void {
+    allPets.pets.forEach((pet) => {
+        pet.pet.applyDeskSignal(signal, text, onChoice);
+    });
+}
 var petCounter: number;
 
 function handleMouseOver(e: MouseEvent) {
@@ -60,10 +70,155 @@ function handleMouseOver(e: MouseEvent) {
     });
 }
 
+/** Four clicks inside this span look around. One click, after it, yawns if lying. */
+export const PET_CLICK_SPAN_MS = 700;
+
+interface ClickTrack {
+    times: number[];
+    timer: ReturnType<typeof setTimeout> | undefined;
+    quad: boolean;
+}
+
+const clickTracks = new WeakMap<HTMLElement, ClickTrack>();
+
+interface ActiveDrag {
+    collision: HTMLDivElement;
+    pet: IPetType;
+    startX: number;
+    originLeft: number;
+    pulled: boolean;
+    dragging: boolean;
+}
+
+let activeDrag: ActiveDrag | undefined;
+let dragListenersBound = false;
+
+function petFromCollision(el: HTMLDivElement): IPetType | undefined {
+    for (const element of allPets.pets) {
+        if (element.collision === el) {
+            return element.pet;
+        }
+    }
+    return undefined;
+}
+
+function notePetClick(el: HTMLDivElement, pet: IPetType) {
+    let track = clickTracks.get(el);
+    if (!track) {
+        track = { times: [], timer: undefined, quad: false };
+        clickTracks.set(el, track);
+    }
+    const now = Date.now();
+    track.times = track.times.filter((time) => now - time <= PET_CLICK_SPAN_MS);
+    track.times.push(now);
+    if (track.timer) {
+        clearTimeout(track.timer);
+        track.timer = undefined;
+    }
+    if (track.times.length >= 4) {
+        track.times = [];
+        track.quad = true;
+        pet.lookAround();
+        const finished = track;
+        setTimeout(() => {
+            finished.quad = false;
+        }, 0);
+        return;
+    }
+    track.timer = setTimeout(() => {
+        const count = track?.times.length ?? 0;
+        if (track) {
+            track.times = [];
+            track.timer = undefined;
+        }
+        if (count === 1) {
+            pet.yawnToWake();
+        }
+    }, PET_CLICK_SPAN_MS);
+}
+
+function finishActiveDrag(countClick: boolean) {
+    const drag = activeDrag;
+    activeDrag = undefined;
+    if (!drag) {
+        return;
+    }
+    if (drag.dragging) {
+        drag.pet.endFloorDrag();
+        return;
+    }
+    if (countClick && !drag.pulled) {
+        notePetClick(drag.collision, drag.pet);
+    }
+}
+
+function bindDragListeners() {
+    if (dragListenersBound) {
+        return;
+    }
+    dragListenersBound = true;
+    window.addEventListener('mousemove', (event) => {
+        if (!activeDrag) {
+            return;
+        }
+        // The button went up outside the webview, so this move is the release.
+        if (event.buttons === 0) {
+            finishActiveDrag(true);
+            return;
+        }
+        const dx = event.clientX - activeDrag.startX;
+        if (!activeDrag.pulled && Math.abs(dx) >= 4) {
+            activeDrag.pulled = true;
+            activeDrag.dragging = activeDrag.pet.beginFloorDrag();
+        }
+        if (activeDrag.dragging) {
+            activeDrag.pet.moveFloorDrag(activeDrag.originLeft + dx);
+        }
+    });
+    window.addEventListener('mouseup', () => {
+        finishActiveDrag(true);
+    });
+    // Releasing past the webview edge never delivers mouseup here.
+    document.documentElement.addEventListener('mouseleave', () => {
+        finishActiveDrag(false);
+    });
+    window.addEventListener('blur', () => {
+        finishActiveDrag(false);
+    });
+}
+
+function handlePetMouseDown(event: MouseEvent) {
+    if (event.button !== 0) {
+        return;
+    }
+    const el = event.currentTarget as HTMLDivElement;
+    const pet = petFromCollision(el);
+    if (!pet) {
+        return;
+    }
+    activeDrag = {
+        collision: el,
+        pet,
+        startX: event.clientX,
+        originLeft: pet.left,
+        pulled: false,
+        dragging: false,
+    };
+}
+
 function handleDoubleClick(e: MouseEvent) {
     var el = e.currentTarget as HTMLDivElement;
+    if (activeDrag && activeDrag.collision === el && !activeDrag.pulled) {
+        activeDrag = undefined;
+    }
+    const track = clickTracks.get(el);
     allPets.pets.forEach((element) => {
         if (element.collision === el) {
+            // A fourth click is look-around. Do not also wave.
+            if (track?.quad) {
+                track.quad = false;
+                return;
+            }
             element.pet.waveInPlace();
         }
     });
@@ -78,7 +233,9 @@ function startAnimations(
         stateApi = acquireVsCodeApi();
     }
 
+    bindDragListeners();
     collision.addEventListener('mouseover', handleMouseOver);
+    collision.addEventListener('mousedown', handlePetMouseDown);
     collision.addEventListener('dblclick', handleDoubleClick);
 }
 
@@ -485,6 +642,18 @@ export function petPanelApp(
                 break;
             case 'editor-text-changed':
                 notifyEditorTextChanged();
+                break;
+            case 'desk-signal':
+                applyDeskSignalToDogs(
+                    String(message.signal ?? ''),
+                    typeof message.text === 'string' ? message.text : undefined,
+                    (choice) => {
+                        stateApi?.postMessage({
+                            command: 'desk-choice',
+                            text: choice,
+                        });
+                    },
+                );
                 break;
             case 'tick':
                 onTick();

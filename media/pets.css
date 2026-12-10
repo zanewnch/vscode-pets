@@ -2,7 +2,7 @@
 	--background-effect-canvas-z-index: 1;
 	--background-z-index: 2;
 	--pet-canvas-container-z-index: 3; /* petCanvasContainer canvas, ballCanvas, img.pet */
-	--bubble-z-index: 4;
+	--bubble-z-index: 7; /* above #foreground so permission buttons receive the press */
 	--foreground-effect-canvas-z-index: 5;
 	--foreground-z-index: 6;
 	--collision-z-index: 999;
@@ -198,6 +198,13 @@ img.pet {
 
 .bubble-large {
 	font-size: 16px;
+}
+
+.bubble .desk-choice {
+	width: auto;
+	display: inline-block;
+	margin: 4px 2px 0;
+	padding: 2px 6px;
 }
 
 .bubble:before,

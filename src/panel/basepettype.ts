@@ -1,3 +1,10 @@
+import {
+    DESK_PHRASE,
+    isDeskPose,
+    normalizeDeskSignal,
+    permissionPrompt,
+    type DeskPose,
+} from '../common/desk';
 import { PetColor, PetSize, PetSpeed, PetType } from '../common/types';
 import { IPetType } from './states';
 import { ISequenceTree } from './sequences';
@@ -60,6 +67,12 @@ export abstract class BasePetType implements IPetType {
     protected _climbHeight: number = 100;
     protected _fallSpeed: number = 5;
     private speechTimer: ReturnType<typeof setTimeout> | undefined;
+    private deskPose: DeskPose | undefined;
+    private permissionText: string = DESK_PHRASE.decide;
+    private permissionChoice: ((choice: string) => void) | undefined;
+    dragging = false;
+    dragSprite: 'idle' | 'walk' = 'idle';
+    private dragFacing = HorizontalDirection.natural;
 
     constructor(
         spriteElement: HTMLImageElement,
@@ -199,10 +212,14 @@ export abstract class BasePetType implements IPetType {
             this.currentStateEnum === States.chaseCursor
                 ? this.wanderStateEnum
                 : undefined;
-        return {
+        const saved: PetInstanceState = {
             currentStateEnum:
                 this.holdStateEnum ?? wandered ?? this.currentStateEnum,
         };
+        if (this.deskPose) {
+            saved.deskPose = this.deskPose;
+        }
+        return saved;
     }
 
     get speed(): number {
@@ -266,9 +283,23 @@ export abstract class BasePetType implements IPetType {
             // keeps that surface instead of dropping.
             this.positionBottom(this.surface.bottom);
         }
+        if (this.isExclusiveDog() && isDeskPose(state.deskPose)) {
+            if (state.deskPose === 'permission') {
+                this.permissionText = DESK_PHRASE.decide;
+            }
+            this.commitDesk(state.deskPose);
+        }
     }
 
     get canSwipe() {
+        if (
+            this.dragging ||
+            this.deskPose ||
+            this.currentStateEnum === States.lookAround ||
+            this.currentStateEnum === States.yawn
+        ) {
+            return false;
+        }
         return (
             this.currentStateEnum !== States.writingNotice &&
             !isStateAboveGround(this.currentStateEnum) &&
@@ -301,6 +332,9 @@ export abstract class BasePetType implements IPetType {
         this.clearSpeechTimer();
         this.speech.innerHTML = message;
         this.speech.style.display = 'block';
+        if (duration <= 0) {
+            return;
+        }
         const timer = setTimeout(() => {
             if (this.speechTimer === timer) {
                 this.speechTimer = undefined;
@@ -401,6 +435,14 @@ export abstract class BasePetType implements IPetType {
     /// A hover wave already uses that GIF; a double-tap during it replays the
     /// GIF without replacing the floor action or opening another bubble.
     protected waveOnFloor(): boolean {
+        if (
+            this.dragging ||
+            this.deskPose ||
+            this.currentStateEnum === States.lookAround ||
+            this.currentStateEnum === States.yawn
+        ) {
+            return false;
+        }
         if (this.hasFriend && this.friend?.isPlaying) {
             return false;
         }
@@ -424,9 +466,308 @@ export abstract class BasePetType implements IPetType {
     }
 
     chase(ballState: BallState, canvas: HTMLCanvasElement) {
+        this.dragging = false;
         this.abandonWritingNotice();
         this.currentStateEnum = States.chase;
         this.currentState = new ChaseState(this, ballState, canvas);
+    }
+
+    private isExclusiveDog(): boolean {
+        return (
+            this.label === PetType.blackDog || this.label === PetType.puddingDog
+        );
+    }
+
+    private isChaseLocked(): boolean {
+        return (
+            this.currentStateEnum === States.chase ||
+            this.currentStateEnum === States.chaseFriend ||
+            this.currentStateEnum === States.idleWithBall ||
+            this.currentStateEnum === States.chaseCursor
+        );
+    }
+
+    private enterState(state: States) {
+        this.currentStateEnum = state;
+        this.currentState = resolveState(state, this);
+    }
+
+    private stateForPose(pose: DeskPose): States {
+        if (pose === 'sleep') {
+            return States.lie;
+        }
+        if (pose === 'type') {
+            return States.stepInPlace;
+        }
+        return States.sitIdle;
+    }
+
+    private showHeldLine(line: string) {
+        this.clearSpeechTimer();
+        this.speech.textContent = line;
+        this.speech.style.display = 'block';
+    }
+
+    private showPermissionLine(line: string) {
+        this.clearSpeechTimer();
+        this.speech.textContent = '';
+        const label = document.createElement('div');
+        label.textContent = line;
+        const allow = document.createElement('button');
+        allow.type = 'button';
+        allow.className = 'desk-choice';
+        allow.textContent = DESK_PHRASE.allow;
+        allow.addEventListener('mousedown', (event) => {
+            event.stopPropagation();
+        });
+        allow.addEventListener('click', (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            this.choosePermission(true);
+        });
+        const decline = document.createElement('button');
+        decline.type = 'button';
+        decline.className = 'desk-choice secondary';
+        decline.textContent = DESK_PHRASE.decline;
+        decline.addEventListener('mousedown', (event) => {
+            event.stopPropagation();
+        });
+        decline.addEventListener('click', (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            this.choosePermission(false);
+        });
+        this.speech.append(label, allow, decline);
+        this.speech.style.display = 'block';
+    }
+
+    private showDeskBubble() {
+        if (this.deskPose === 'sleep') {
+            this.showHeldLine(DESK_PHRASE.asleep);
+            return;
+        }
+        if (this.deskPose === 'think') {
+            this.showHeldLine(DESK_PHRASE.think);
+            return;
+        }
+        if (this.deskPose === 'type') {
+            this.hideSpeechBubble();
+            return;
+        }
+        if (this.deskPose === 'permission') {
+            this.showPermissionLine(this.permissionText);
+        }
+    }
+
+    private commitDesk(pose: DeskPose) {
+        this.deskPose = pose;
+        this.dragging = false;
+        this.enterState(this.stateForPose(pose));
+        this.showDeskBubble();
+    }
+
+    private restartDesk() {
+        if (!this.deskPose) {
+            return;
+        }
+        this.enterState(this.stateForPose(this.deskPose));
+    }
+
+    private clearDesk() {
+        const pose = this.deskPose;
+        this.deskPose = undefined;
+        this.permissionChoice = undefined;
+        if (!pose) {
+            return;
+        }
+        this.hideSpeechBubble();
+        if (
+            this.currentStateEnum === States.lie ||
+            this.currentStateEnum === States.sitIdle ||
+            this.currentStateEnum === States.stepInPlace
+        ) {
+            this.enterState(States.sitIdle);
+        }
+    }
+
+    choosePermission(accepted: boolean) {
+        if (this.deskPose !== 'permission') {
+            return;
+        }
+        const label = accepted ? DESK_PHRASE.allow : DESK_PHRASE.decline;
+        const choice = this.permissionChoice;
+        this.clearDesk();
+        if (choice) {
+            choice(label);
+        }
+    }
+
+    /// Four clicks. Other pets ignore it. A chase, a script, or a friend
+    /// who is running keeps going.
+    lookAround(): boolean {
+        if (!this.isExclusiveDog() || this.dragging) {
+            return false;
+        }
+        if (
+            this.isChaseLocked() ||
+            this.currentStateEnum === States.writingNotice
+        ) {
+            return false;
+        }
+        if (this.hasFriend && this.friend?.isPlaying) {
+            return false;
+        }
+        if (this.currentStateEnum === States.lookAround) {
+            return true;
+        }
+        const swipeHoldsFloor =
+            this.currentStateEnum === States.swipe &&
+            this.holdState !== undefined &&
+            this.holdStateEnum !== undefined &&
+            (isFloorWanderState(this.holdStateEnum) ||
+                this.deskPose !== undefined);
+        const onFloor =
+            isFloorWanderState(this.currentStateEnum) ||
+            this.deskPose !== undefined ||
+            this.currentStateEnum === States.yawn;
+        if (!swipeHoldsFloor && !onFloor) {
+            return false;
+        }
+        if (!swipeHoldsFloor) {
+            this.holdState = this.currentState;
+            this.holdStateEnum = this.currentStateEnum;
+        }
+        this.enterState(States.lookAround);
+        return true;
+    }
+
+    beginFloorDrag(): boolean {
+        if (!this.isExclusiveDog() || this.isChaseLocked()) {
+            return false;
+        }
+        if (this.currentStateEnum === States.writingNotice) {
+            return false;
+        }
+        const held =
+            isFloorWanderState(this.currentStateEnum) ||
+            this.deskPose !== undefined ||
+            this.currentStateEnum === States.lookAround ||
+            this.currentStateEnum === States.yawn ||
+            this.currentStateEnum === States.swipe;
+        if (!held) {
+            return false;
+        }
+        this.dragging = true;
+        this.dragSprite = 'idle';
+        this.dragFacing = HorizontalDirection.natural;
+        return true;
+    }
+
+    /// Horizontal only. These dogs have no held or falling GIF, so they
+    /// stay on the surface they were already standing on.
+    moveFloorDrag(left: number): void {
+        if (!this.dragging) {
+            return;
+        }
+        const width = this.width > 0 ? this.width : 1;
+        const min = this.surface.left;
+        const max = Math.max(min, this.surface.right - width);
+        const next = Math.min(max, Math.max(min, left));
+        const dx = next - this.left;
+        if (dx < 0) {
+            this.dragFacing = HorizontalDirection.left;
+            this.dragSprite = 'walk';
+        } else if (dx > 0) {
+            this.dragFacing = HorizontalDirection.right;
+            this.dragSprite = 'walk';
+        } else {
+            this.dragSprite = 'idle';
+        }
+        this.positionLeft(next);
+        this.paintDrag();
+    }
+
+    endFloorDrag(): void {
+        this.dragging = false;
+    }
+
+    private paintDrag() {
+        if (this.dragFacing === HorizontalDirection.left) {
+            this.faceLeft();
+        } else if (this.dragFacing === HorizontalDirection.right) {
+            this.faceRight();
+        }
+        this.setAnimation(this.dragSprite);
+    }
+
+    /// One click while lying down. The lie GIF plays as a yawn, then the dog sits up.
+    yawnToWake(): boolean {
+        if (!this.isExclusiveDog() || this.dragging || this.isChaseLocked()) {
+            return false;
+        }
+        if (this.currentStateEnum !== States.lie) {
+            return false;
+        }
+        this.deskPose = undefined;
+        this.permissionChoice = undefined;
+        this.holdState = undefined;
+        this.holdStateEnum = undefined;
+        this.hideSpeechBubble();
+        this.enterState(States.yawn);
+        return true;
+    }
+
+    /**
+     * Host desk signal. Build and helper numbers are recognized and ignored:
+     * there is no work GIF, and the follower queue is not this slice.
+     * Unknown text on a permission prompt is replaced with the generic sentence.
+     */
+    applyDeskSignal(
+        signal: string,
+        text?: string,
+        onChoice?: (choice: string) => void,
+    ): boolean {
+        if (!this.isExclusiveDog()) {
+            return false;
+        }
+        const normalized = normalizeDeskSignal(signal);
+        if (
+            !normalized ||
+            normalized === 'build' ||
+            normalized === 'helper' ||
+            normalized === 'helpers'
+        ) {
+            return false;
+        }
+        if (this.isChaseLocked()) {
+            return false;
+        }
+        if (normalized === 'clear') {
+            this.clearDesk();
+            return true;
+        }
+        if (normalized === 'celebrate') {
+            if (this.deskPose === 'permission' || this.dragging) {
+                return false;
+            }
+            this.swipe();
+            return this.currentStateEnum === States.swipe;
+        }
+        if (normalized === 'permission') {
+            this.permissionText = permissionPrompt(text);
+            this.permissionChoice = onChoice;
+            this.commitDesk('permission');
+            return true;
+        }
+        if (!isDeskPose(normalized)) {
+            return false;
+        }
+        this.commitDesk(normalized);
+        return true;
+    }
+
+    observedSprite(): string {
+        return this.dragging ? this.dragSprite : this.currentState.spriteLabel;
     }
 
     faceLeft() {
@@ -463,6 +804,10 @@ export abstract class BasePetType implements IPetType {
     }
 
     nextFrame() {
+        if (this.dragging) {
+            this.paintDrag();
+            return;
+        }
         this.faceCurrentFrame();
         this.setAnimation(this.currentState.spriteLabel);
 
@@ -487,13 +832,25 @@ export abstract class BasePetType implements IPetType {
 
         var frameResult = this.currentState.nextFrame();
         if (frameResult === FrameResult.stateComplete) {
-            // A double-tap or hover wave, and the writing pause, hold the
-            // interrupted action and resume it. Ball chase and friend chase
-            // follow their own sequence instead of restoring that held action.
+            if (this.currentStateEnum === States.yawn) {
+                this.deskPose = undefined;
+                this.permissionChoice = undefined;
+                this.holdState = undefined;
+                this.holdStateEnum = undefined;
+                this.hideSpeechBubble();
+                this.enterState(States.sitIdle);
+                return;
+            }
+            // A double-tap, hover wave, look-around, or writing pause holds
+            // the interrupted action and resumes it. Ball chase and friend
+            // chase follow their own sequence.
             const leavingWriting =
                 this.currentStateEnum === States.writingNotice;
+            const leavingLook = this.currentStateEnum === States.lookAround;
             if (
-                (this.currentStateEnum === States.swipe || leavingWriting) &&
+                (this.currentStateEnum === States.swipe ||
+                    leavingWriting ||
+                    leavingLook) &&
                 this.holdState &&
                 this.holdStateEnum
             ) {
@@ -503,7 +860,23 @@ export abstract class BasePetType implements IPetType {
                 this.holdStateEnum = undefined;
                 if (leavingWriting) {
                     this.hideSpeechBubble();
+                    // The writing line replaced a desk prompt. Put that prompt back.
+                    this.showDeskBubble();
                 }
+                return;
+            }
+            if (
+                this.deskPose &&
+                this.currentStateEnum === this.stateForPose(this.deskPose)
+            ) {
+                this.restartDesk();
+                return;
+            }
+            if (
+                this.deskPose &&
+                this.currentStateEnum === States.idleWithBall
+            ) {
+                this.restartDesk();
                 return;
             }
             this.holdState = undefined;
@@ -519,6 +892,10 @@ export abstract class BasePetType implements IPetType {
                 this.currentStateEnum === States.chase ||
                 this.currentStateEnum === States.chaseFriend
             ) {
+                if (this.deskPose) {
+                    this.restartDesk();
+                    return;
+                }
                 var nextState = this.chooseNextState(States.idleWithBall);
                 this.currentState = resolveState(nextState, this);
                 this.currentStateEnum = nextState;
@@ -579,6 +956,14 @@ export abstract class BasePetType implements IPetType {
     }
 
     private maybeStartCursorChase() {
+        if (
+            this.dragging ||
+            this.deskPose ||
+            this.currentStateEnum === States.lookAround ||
+            this.currentStateEnum === States.yawn
+        ) {
+            return;
+        }
         if (getPointerClientX() === undefined || !this.canChase) {
             return;
         }
@@ -622,7 +1007,8 @@ export abstract class BasePetType implements IPetType {
         if (
             pointerX !== undefined &&
             this.currentStateEnum !== States.chase &&
-            this.currentStateEnum !== States.chaseFriend
+            this.currentStateEnum !== States.chaseFriend &&
+            this.currentStateEnum !== States.lookAround
         ) {
             if (this.left > pointerX) {
                 this.faceLeft();

@@ -266,7 +266,7 @@ export abstract class VitalsPet extends BasePetType {
     readonly vitals = new PetVitals();
 
     nextFrame() {
-        this.vitals.observe(this.currentState.spriteLabel);
+        this.vitals.observe(this.observedSprite());
         super.nextFrame();
     }
 
