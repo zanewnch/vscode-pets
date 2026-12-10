@@ -17,7 +17,7 @@ import {
     availableColors,
     InvalidPetException,
 } from './pets';
-import { PetElementState, PetPanelState } from './states';
+import { PetElementState, PetPanelState, setPointerClientX } from './states';
 import { THEMES } from './themes';
 import {
     dynamicThrowOff,
@@ -74,6 +74,7 @@ function addPetToPanel(
     floor: number,
     name: string,
     stateApi?: VscodeStateApi,
+    allowInitialLedge = false,
 ): PetElement {
     var petSpriteElement: HTMLImageElement = document.createElement('img');
     petSpriteElement.className = 'pet';
@@ -112,6 +113,7 @@ function addPetToPanel(
             floor,
             name,
         );
+        newPet.considerLedge(allowInitialLedge);
         petCounter++;
         startAnimations(collisionElement, newPet, stateApi);
     } catch (e: any) {
@@ -238,6 +240,22 @@ function initCanvas(name: string): HTMLCanvasElement | null {
     return canvas;
 }
 
+let pointerListenersBound = false;
+
+function bindPointerListeners() {
+    if (pointerListenersBound) {
+        return;
+    }
+    pointerListenersBound = true;
+    // ball.ts assigns window.onmousemove while a throw is armed.
+    document.addEventListener('mousemove', (event) => {
+        setPointerClientX(event.clientX);
+    });
+    document.documentElement.addEventListener('mouseleave', () => {
+        setPointerClientX(undefined);
+    });
+}
+
 // It cannot access the main VS Code APIs directly.
 export function petPanelApp(
     basePetUri: string,
@@ -276,6 +294,7 @@ export function petPanelApp(
         }
     });
     const floor = themeInfo.floor(petSize);
+    bindPointerListeners();
 
     console.log(
         'Starting pet session',
@@ -302,6 +321,7 @@ export function petPanelApp(
                 floor,
                 randomName(petType),
                 stateApi,
+                true,
             ),
         );
         saveState(stateApi);
@@ -378,6 +398,7 @@ export function petPanelApp(
                         floor,
                         message.name ?? randomName(message.type),
                         stateApi,
+                        true,
                     ),
                 );
                 saveState(stateApi);
