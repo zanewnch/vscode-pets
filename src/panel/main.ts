@@ -43,6 +43,7 @@ declare global {
 
 export var allPets: IPetCollection = new PetCollection();
 var petCounter: number;
+var focusPose = false;
 
 function handleMouseOver(e: MouseEvent) {
     var el = e.currentTarget as HTMLDivElement;
@@ -388,20 +389,22 @@ export function petPanelApp(
                 throwAndChase(allPets.pets);
                 break;
             case 'spawn-pet':
-                allPets.push(
-                    addPetToPanel(
-                        message.type,
-                        basePetUri,
-                        message.color,
-                        petSize,
-                        randomStartPosition(),
-                        floor,
-                        floor,
-                        message.name ?? randomName(message.type),
-                        stateApi,
-                        true,
-                    ),
+                const spawned = addPetToPanel(
+                    message.type,
+                    basePetUri,
+                    message.color,
+                    petSize,
+                    randomStartPosition(),
+                    floor,
+                    floor,
+                    message.name ?? randomName(message.type),
+                    stateApi,
+                    true,
                 );
+                allPets.push(spawned);
+                if (focusPose) {
+                    spawned.pet.beginFocus();
+                }
                 saveState(stateApi);
                 break;
 
@@ -469,6 +472,56 @@ export function petPanelApp(
             case 'tick':
                 onTick();
                 break;
+            case 'local-reaction':
+                allPets.pets.forEach((pet) => {
+                    pet.pet.showLocalReaction(message.reaction);
+                });
+                break;
+            case 'reminder':
+                allPets.pets.forEach((pet) => {
+                    pet.pet.showReminder(message.text);
+                });
+                break;
+            case 'focus-start':
+                focusPose = true;
+                allPets.pets.forEach((pet) => {
+                    pet.pet.beginFocus();
+                });
+                break;
+            case 'focus-complete': {
+                focusPose = false;
+                let treatGiven = false;
+                allPets.pets.forEach((pet) => {
+                    if (!pet.pet.endFocus(true)) {
+                        return;
+                    }
+                    if (!treatGiven) {
+                        treatGiven = pet.pet.giveTreat();
+                    }
+                });
+                break;
+            }
+            case 'focus-cancel':
+                focusPose = false;
+                allPets.pets.forEach((pet) => {
+                    pet.pet.endFocus(false);
+                });
+                break;
+            case 'feed-treat': {
+                let fed = false;
+                allPets.pets.forEach((pet) => {
+                    if (pet.pet.feedTreat()) {
+                        fed = true;
+                    }
+                });
+                if (!fed) {
+                    stateApi?.postMessage({
+                        command: 'info',
+                        text: '還沒有點心',
+                    });
+                }
+                break;
+            }
         }
     });
 

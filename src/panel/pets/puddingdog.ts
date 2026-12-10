@@ -69,7 +69,7 @@ export class PuddingDog extends VitalsPet {
     }
 
     swipe() {
-        if (this.currentStateEnum === States.swipe) {
+        if (this.swipeBlocked()) {
             return;
         }
         this.holdState = this.currentState;

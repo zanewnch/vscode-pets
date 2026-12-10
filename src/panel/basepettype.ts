@@ -1,4 +1,10 @@
-import { PetColor, PetSize, PetSpeed } from '../common/types';
+import { PetColor, PetSize, PetSpeed, PetType } from '../common/types';
+import {
+    BUBBLE_MS,
+    fixedReactionLine,
+    LINE_FOCUS_DONE,
+    normalizeReminder,
+} from '../common/reactions';
 import { IPetType } from './states';
 import { ISequenceTree } from './sequences';
 import {
@@ -10,6 +16,7 @@ import {
     BallState,
     ChaseState,
     ChaseCursorState,
+    FocusState,
     HorizontalDirection,
     FrameResult,
     getPointerClientX,
@@ -41,6 +48,11 @@ export abstract class BasePetType implements IPetType {
     holdStateEnum: States | undefined;
     private wanderState: IState | undefined;
     private wanderStateEnum: States | undefined;
+    private focusActive = false;
+    private focusHeld: IState | undefined;
+    private focusHeldEnum: States | undefined;
+    private speechTimer: ReturnType<typeof setTimeout> | undefined;
+    pendingTreats = 0;
     private _onLedge = false;
     private el: HTMLImageElement;
     private collision: HTMLDivElement;
@@ -195,9 +207,20 @@ export abstract class BasePetType implements IPetType {
             this.currentStateEnum === States.chaseCursor
                 ? this.wanderStateEnum
                 : undefined;
+        const focused =
+            this.currentStateEnum === States.focus
+                ? this.focusHeldEnum
+                : undefined;
+        const underFocus =
+            focused === States.chaseCursor ? this.wanderStateEnum : focused;
         return {
             currentStateEnum:
-                this.holdStateEnum ?? wandered ?? this.currentStateEnum,
+                this.holdStateEnum ??
+                wandered ??
+                underFocus ??
+                this.currentStateEnum,
+            pendingTreats:
+                this.pendingTreats > 0 ? this.pendingTreats : undefined,
         };
     }
 
@@ -262,10 +285,18 @@ export abstract class BasePetType implements IPetType {
             // keeps that surface instead of dropping.
             this.positionBottom(this.surface.bottom);
         }
+        if (
+            typeof state.pendingTreats === 'number' &&
+            Number.isFinite(state.pendingTreats) &&
+            state.pendingTreats > 0
+        ) {
+            this.pendingTreats = Math.trunc(state.pendingTreats);
+        }
     }
 
     get canSwipe() {
         return (
+            !this.focusActive &&
             !isStateAboveGround(this.currentStateEnum) &&
             this.currentStateEnum !== States.chaseCursor
         );
@@ -281,20 +312,85 @@ export abstract class BasePetType implements IPetType {
         );
     }
 
+    private clearSpeechTimer() {
+        if (this.speechTimer !== undefined) {
+            clearTimeout(this.speechTimer);
+            this.speechTimer = undefined;
+        }
+    }
+
     showSpeechBubble(message: string, duration: number = 3000) {
+        this.clearSpeechTimer();
         this.speech.innerHTML = message;
         this.speech.style.display = 'block';
-        setTimeout(() => {
-            this.hideSpeechBubble();
+        const timer = setTimeout(() => {
+            if (this.speechTimer === timer) {
+                this.speechTimer = undefined;
+                this.speech.style.display = 'none';
+            }
         }, duration);
+        this.speechTimer = timer;
     }
 
     hideSpeechBubble() {
+        this.clearSpeechTimer();
         this.speech.style.display = 'none';
     }
 
+    protected showFixedLine(line: string, duration: number) {
+        this.clearSpeechTimer();
+        this.speech.textContent = line;
+        this.speech.style.display = 'block';
+        if (duration <= 0) {
+            return;
+        }
+        const timer = setTimeout(() => {
+            if (this.speechTimer === timer) {
+                this.speechTimer = undefined;
+                if (this.speech.textContent === line) {
+                    this.speech.style.display = 'none';
+                }
+            }
+        }, duration);
+        this.speechTimer = timer;
+    }
+
+    private isExclusive(): boolean {
+        return (
+            this.label === PetType.blackDog || this.label === PetType.puddingDog
+        );
+    }
+
+    showLocalReaction(reaction: string): boolean {
+        if (!this.isExclusive()) {
+            return false;
+        }
+        const line = fixedReactionLine(reaction);
+        if (line === undefined) {
+            return false;
+        }
+        this.showFixedLine(line, reaction === 'test' ? 0 : BUBBLE_MS);
+        return true;
+    }
+
+    showReminder(text: string): boolean {
+        if (!this.isExclusive()) {
+            return false;
+        }
+        const line = normalizeReminder(text);
+        if (line === undefined) {
+            return false;
+        }
+        this.showFixedLine(line, BUBBLE_MS);
+        return true;
+    }
+
+    protected swipeBlocked(): boolean {
+        return this.currentStateEnum === States.swipe || this.focusActive;
+    }
+
     swipe() {
-        if (this.currentStateEnum === States.swipe) {
+        if (this.swipeBlocked()) {
             return;
         }
         this.holdState = this.currentState;
@@ -342,6 +438,99 @@ export abstract class BasePetType implements IPetType {
         return possibleNextStates[idx];
     }
 
+    beginFocus(): boolean {
+        if (!this.isExclusive()) {
+            return false;
+        }
+        this.focusActive = true;
+        if (
+            this.currentStateEnum === States.chase ||
+            this.currentStateEnum === States.chaseFriend
+        ) {
+            return true;
+        }
+        this.enterFocusPose();
+        return true;
+    }
+
+    endFocus(completed: boolean): boolean {
+        if (!this.focusActive) {
+            return false;
+        }
+        this.focusActive = false;
+        if (this.currentStateEnum === States.focus) {
+            this.resumeFocusHeld();
+        }
+        this.focusHeld = undefined;
+        this.focusHeldEnum = undefined;
+        if (completed) {
+            this.showFixedLine(LINE_FOCUS_DONE, BUBBLE_MS);
+        }
+        return true;
+    }
+
+    giveTreat(): boolean {
+        return false;
+    }
+
+    feedTreat(): boolean {
+        return false;
+    }
+
+    private enterFocusPose(): void {
+        if (this.currentStateEnum === States.focus) {
+            return;
+        }
+        if (
+            this.currentStateEnum !== States.chase &&
+            this.currentStateEnum !== States.chaseFriend
+        ) {
+            if (
+                this.currentStateEnum === States.swipe &&
+                this.holdState &&
+                this.holdStateEnum
+            ) {
+                this.focusHeld = this.holdState;
+                this.focusHeldEnum = this.holdStateEnum;
+                this.holdState = undefined;
+                this.holdStateEnum = undefined;
+            } else {
+                this.focusHeld = this.currentState;
+                this.focusHeldEnum = this.currentStateEnum;
+            }
+        }
+        this.poseFocus();
+    }
+
+    private poseFocus(): void {
+        this.currentStateEnum = States.focus;
+        this.currentState = new FocusState(this);
+        this.setAnimation('idle');
+    }
+
+    private resumeFocusHeld(): void {
+        const saved = this.focusHeld;
+        const savedEnum = this.focusHeldEnum;
+        if (saved && savedEnum === States.chaseCursor) {
+            this.currentState = saved;
+            this.currentStateEnum = savedEnum;
+            return;
+        }
+        if (
+            saved &&
+            savedEnum &&
+            this.sequence.sequenceStates.some(
+                (node) => node.state === savedEnum,
+            )
+        ) {
+            this.currentState = saved;
+            this.currentStateEnum = savedEnum;
+            return;
+        }
+        this.currentStateEnum = this.sequence.startingState;
+        this.currentState = resolveState(this.currentStateEnum, this);
+    }
+
     nextFrame() {
         this.faceCurrentFrame();
         this.setAnimation(this.currentState.spriteLabel);
@@ -362,9 +551,28 @@ export abstract class BasePetType implements IPetType {
             }
         }
 
-        this.maybeStartCursorChase();
+        if (this.focusActive) {
+            if (
+                this.currentStateEnum !== States.focus &&
+                this.currentStateEnum !== States.chase &&
+                this.currentStateEnum !== States.chaseFriend
+            ) {
+                this.enterFocusPose();
+            }
+        } else {
+            this.maybeStartCursorChase();
+        }
 
         var frameResult = this.currentState.nextFrame();
+        if (
+            this.focusActive &&
+            frameResult !== FrameResult.stateContinue &&
+            (this.currentStateEnum === States.chase ||
+                this.currentStateEnum === States.chaseFriend)
+        ) {
+            this.poseFocus();
+            return;
+        }
         if (frameResult === FrameResult.stateComplete) {
             // If recovering from swipe..
             if (this.holdState && this.holdStateEnum) {

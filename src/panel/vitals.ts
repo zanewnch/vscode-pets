@@ -1,5 +1,6 @@
+import { BUBBLE_MS, LINE_FED, TREAT_SATIETY } from '../common/reactions';
 import { BasePetType } from './basepettype';
-import { IPetType, PetInstanceState } from './states';
+import { IPetType, PetInstanceState, States } from './states';
 
 /** Whole points. 飽食, 精力, and 好感 all use this range and start in the middle. */
 export const VITAL_MIN = 0;
@@ -11,7 +12,7 @@ export const SATIETY_MS_PER_POINT = 60_000;
 
 /**
  * 精力 gains one point per 30s of the lie animation and loses one point
- * per 30s of walk, walk_fast, or run.
+ * per 30s of walk, walk_fast, run, or focus.
  */
 export const ENERGY_MS_PER_POINT = 30_000;
 
@@ -33,6 +34,7 @@ export interface VitalsRecord {
     satietyProgressMs?: number;
     lieProgressMs?: number;
     moveProgressMs?: number;
+    focusProgressMs?: number;
 }
 
 function clampVital(value: number): number {
@@ -53,20 +55,23 @@ function progressMs(value: number | undefined): number {
     return value;
 }
 
-/** lie restores 精力. walk, walk_fast, and run spend it. Other sprites do neither. */
-function energyBucket(sprite: string): 'lie' | 'move' | 'none' {
+/** lie restores 精力. walk, walk_fast, run, and focus spend it. */
+function energyBucket(sprite: string): 'lie' | 'move' | 'focus' | 'none' {
     if (sprite === 'lie') {
         return 'lie';
     }
     if (sprite === 'walk' || sprite === 'walk_fast' || sprite === 'run') {
         return 'move';
     }
+    if (sprite === 'focus') {
+        return 'focus';
+    }
     return 'none';
 }
 
 /**
  * 飽食, 精力, and 好感 for one 小黑狗 or 布丁狗.
- * 好感 is stored and shown. Nothing in this slice changes it.
+ * 好感 is stored and shown. Focus spends 精力. A treat raises 飽食 only when fed.
  */
 export class PetVitals {
     satiety = VITAL_START;
@@ -77,6 +82,7 @@ export class PetVitals {
     private satietyMs = 0;
     private lieMs = 0;
     private moveMs = 0;
+    private focusMs = 0;
 
     constructor(now = Date.now()) {
         this.updatedAt = now;
@@ -146,9 +152,11 @@ export class PetVitals {
         this.satietyMs = progressMs(state.satietyProgressMs);
         this.lieMs = progressMs(state.lieProgressMs);
         this.moveMs = progressMs(state.moveProgressMs);
+        this.focusMs = progressMs(state.focusProgressMs);
         this.foldSatiety();
         this.foldLie();
         this.foldMove();
+        this.foldFocus();
         if (
             typeof state.vitalsUpdatedAt === 'number' &&
             Number.isFinite(state.vitalsUpdatedAt)
@@ -167,7 +175,16 @@ export class PetVitals {
             satietyProgressMs: this.satietyMs,
             lieProgressMs: this.lieMs,
             moveProgressMs: this.moveMs,
+            focusProgressMs: this.focusMs,
         };
+    }
+
+    /** Adds 飽食 immediately. Time decay keeps its own remainder. */
+    grantSatiety(points: number): void {
+        if (!Number.isFinite(points) || points <= 0) {
+            return;
+        }
+        this.satiety = clampVital(this.satiety + Math.trunc(points));
     }
 
     private addSatiety(elapsedMs: number): void {
@@ -191,6 +208,11 @@ export class PetVitals {
         if (bucket === 'move') {
             this.moveMs += elapsedMs;
             this.foldMove();
+            return;
+        }
+        if (bucket === 'focus') {
+            this.focusMs += elapsedMs;
+            this.foldFocus();
         }
     }
 
@@ -218,6 +240,15 @@ export class PetVitals {
             return;
         }
         this.moveMs -= points * ENERGY_MS_PER_POINT;
+        this.energy = clampVital(this.energy - points);
+    }
+
+    private foldFocus(): void {
+        const points = Math.floor(this.focusMs / ENERGY_MS_PER_POINT);
+        if (points <= 0) {
+            return;
+        }
+        this.focusMs -= points * ENERGY_MS_PER_POINT;
         this.energy = clampVital(this.energy - points);
     }
 }
@@ -266,8 +297,32 @@ export abstract class VitalsPet extends BasePetType {
     readonly vitals = new PetVitals();
 
     nextFrame() {
-        this.vitals.observe(this.currentState.spriteLabel);
+        const sprite =
+            this.currentStateEnum === States.focus
+                ? 'focus'
+                : this.currentState.spriteLabel;
+        this.vitals.observe(sprite);
         super.nextFrame();
+    }
+
+    giveTreat(): boolean {
+        this.pendingTreats += 1;
+        return true;
+    }
+
+    feedTreat(): boolean {
+        if (this.pendingTreats <= 0) {
+            return false;
+        }
+        this.pendingTreats -= 1;
+        const sprite =
+            this.currentStateEnum === States.focus
+                ? 'focus'
+                : this.currentState.spriteLabel;
+        this.vitals.observe(sprite);
+        this.vitals.grantSatiety(TREAT_SATIETY);
+        this.showFixedLine(LINE_FED, BUBBLE_MS);
+        return true;
     }
 
     getState(): PetInstanceState {
