@@ -28,6 +28,7 @@ import {
     IState,
     PetElementState,
     PetPanelState,
+    setPointerClientX,
     States,
     WRITING_NOTICE_FRAMES,
 } from '../../panel/states';
@@ -1281,15 +1282,12 @@ suite('Exclusive Pets (Zane & Luna) Test Suite', () => {
         }
     }
 
-    function assertNoVitals(pet: IPetType) {
-        const stats = pet as unknown as {
-            飽食?: number;
-            精力?: number;
-            好感?: number;
+    function vitalNumbers(pet: BlackDog | PuddingDog) {
+        return {
+            satiety: pet.vitals.satiety,
+            energy: pet.vitals.energy,
+            affection: pet.vitals.affection,
         };
-        assert.strictEqual(stats.飽食, undefined);
-        assert.strictEqual(stats.精力, undefined);
-        assert.strictEqual(stats.好感, undefined);
     }
 
     test('Pauses wandering on an edit, then returns to the same wander and greeting', () => {
@@ -1321,6 +1319,7 @@ suite('Exclusive Pets (Zane & Luna) Test Suite', () => {
             pet.recoverState({ currentStateEnum: States.walkRight });
             const wandering = pet.currentState;
             const left = pet.left;
+            const vitals = vitalNumbers(pet);
             assert.strictEqual(pet.noticeEditorWriting(), true);
             assert.strictEqual(pet.currentStateEnum, States.writingNotice);
             assert.ok(image.src.endsWith(`${colorName}_idle_8fps.gif`));
@@ -1328,7 +1327,7 @@ suite('Exclusive Pets (Zane & Luna) Test Suite', () => {
             assert.strictEqual(speech.style.display, 'block');
             assert.strictEqual(pet.hello, greeting);
             assert.strictEqual(pet.canSwipe, false);
-            assertNoVitals(pet);
+            assert.deepStrictEqual(vitalNumbers(pet), vitals);
 
             pet.swipe();
             assert.strictEqual(pet.currentStateEnum, States.writingNotice);
@@ -1346,7 +1345,7 @@ suite('Exclusive Pets (Zane & Luna) Test Suite', () => {
             assert.strictEqual(pet.currentStateEnum, States.walkRight);
             assert.strictEqual(speech.style.display, 'none');
             assert.strictEqual(pet.hello, greeting);
-            assertNoVitals(pet);
+            assert.deepStrictEqual(vitalNumbers(pet), vitals);
             pet.nextFrame();
             assert.ok(image.src.endsWith(`${colorName}_walk_8fps.gif`));
             assert.ok(pet.left > left);
@@ -1508,6 +1507,26 @@ suite('Exclusive Pets (Zane & Luna) Test Suite', () => {
         assert.strictEqual(speech.style.display, 'none');
         pet.nextFrame();
         assert.ok(image.src.endsWith('black_run_8fps.gif'));
+    });
+
+    test('The pointer does not start a cursor chase during the pause', () => {
+        const { pet, speech } = createExclusivePet(
+            PetType.puddingDog,
+            PetColor.yellow,
+            'Luna',
+        );
+        pet.recoverState({ currentStateEnum: States.walkRight });
+        const vitals = vitalNumbers(pet);
+        setPointerClientX(180);
+        try {
+            assert.strictEqual(pet.noticeEditorWriting(), true);
+            pet.nextFrame();
+            assert.strictEqual(pet.currentStateEnum, States.writingNotice);
+            assert.strictEqual(speech.textContent, '你在寫東西');
+            assert.deepStrictEqual(vitalNumbers(pet), vitals);
+        } finally {
+            setPointerClientX(undefined);
+        }
     });
 
     test('Making friends does not replace the writing line', async () => {
