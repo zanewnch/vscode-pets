@@ -1,3 +1,4 @@
+import type { BongoAction } from '../common/bongo';
 import { PetColor, PetType } from '../common/types';
 
 export interface IPetType {
@@ -10,6 +11,7 @@ export interface IPetType {
     swipe(): void;
     waveInPlace(): boolean;
     chase(ballState: BallState, canvas: HTMLCanvasElement): void;
+    playBongo(action: BongoAction): void;
     speed: number;
     climbSpeed: number;
     climbHeight: number;
@@ -98,6 +100,7 @@ export const enum States {
     chase = 'chase',
     chaseFriend = 'chase-friend',
     chaseCursor = 'chase-cursor',
+    bongo = 'bongo',
     standRight = 'stand-right',
     standLeft = 'stand-left',
     writingNotice = 'writing-notice',
@@ -522,6 +525,41 @@ export class JumpDownLeftState implements IState {
         this.pet.positionBottom(this.pet.bottom - this.pet.fallSpeed);
         if (this.pet.bottom <= this.pet.floor) {
             this.pet.positionBottom(this.pet.floor);
+            return FrameResult.stateComplete;
+        }
+        return FrameResult.stateContinue;
+    }
+}
+
+export class BongoState implements IState {
+    label = States.bongo;
+    spriteLabel: string;
+    horizontalDirection: HorizontalDirection;
+    pet: IPetType;
+    private frame = 0;
+    private readonly holdFrames: number;
+
+    constructor(
+        pet: IPetType,
+        spriteLabel: string,
+        facing: 'left' | 'right' | 'natural',
+        holdFrames: number,
+    ) {
+        this.pet = pet;
+        this.spriteLabel = spriteLabel;
+        this.holdFrames = holdFrames;
+        if (facing === 'left') {
+            this.horizontalDirection = HorizontalDirection.left;
+        } else if (facing === 'right') {
+            this.horizontalDirection = HorizontalDirection.right;
+        } else {
+            this.horizontalDirection = HorizontalDirection.natural;
+        }
+    }
+
+    nextFrame(): FrameResult {
+        this.frame++;
+        if (this.frame >= this.holdFrames) {
             return FrameResult.stateComplete;
         }
         return FrameResult.stateContinue;

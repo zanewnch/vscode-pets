@@ -21,6 +21,20 @@ import {
     PetSpeed,
 } from '../../common/types';
 import {
+    actionForEditorChange,
+    actionForGamepadButton,
+    actionForKeyboard,
+    actionForMouseButton,
+    actionForTypedText,
+    BongoAction,
+    bongoVisualSignature,
+    BONGO_DEFAULT_ACTION,
+    editorSchemeIsUserTyping,
+    gamepadPressEdges,
+    probeGamepadApi,
+    spriteForPet,
+} from '../../common/bongo';
+import {
     BallState,
     FrameResult,
     HorizontalDirection,
@@ -1927,6 +1941,9 @@ suite('Editor Text Change Test Suite', () => {
         const edit = new vscode.WorkspaceEdit();
         edit.insert(hidden.uri, new vscode.Position(0, 0), 'z');
         await vscode.workspace.applyEdit(edit);
+        if (!hiddenEvent) {
+            await new Promise((resolve) => setTimeout(resolve, 50));
+        }
         subscription.dispose();
         assert.ok(hiddenEvent);
         assert.strictEqual(
@@ -1943,6 +1960,318 @@ suite('Editor Text Change Test Suite', () => {
                 reason: undefined,
             } as unknown as vscode.TextDocumentChangeEvent),
             undefined,
+        );
+    });
+});
+
+suite('Bongo input poses', () => {
+    const extensionRoot = path.resolve(__dirname, '../../..');
+
+    function signatureSet(actions: BongoAction[]) {
+        const signatures = new Set<string>();
+        for (const action of actions) {
+            assert.notStrictEqual(action.id, BONGO_DEFAULT_ACTION.id);
+            const signature = bongoVisualSignature(action);
+            assert.ok(!signatures.has(signature), signature);
+            signatures.add(signature);
+        }
+        return signatures;
+    }
+
+    test('Gives each letter, mouse button, and gamepad button its own pose', () => {
+        const letters = [];
+        for (const letter of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') {
+            const action = actionForKeyboard(`Key${letter}`);
+            letters.push(action);
+            assert.strictEqual(
+                actionForTypedText(letter.toLowerCase()).id,
+                action.id,
+            );
+            assert.strictEqual(actionForTypedText(letter).id, action.id);
+        }
+        signatureSet(letters);
+        assert.strictEqual(actionForKeyboard('KeyA').facing, 'left');
+        assert.strictEqual(actionForKeyboard('KeyL').facing, 'right');
+        assert.notStrictEqual(
+            bongoVisualSignature(actionForKeyboard('KeyA')),
+            bongoVisualSignature(actionForKeyboard('KeyL')),
+        );
+
+        const keys = [
+            'Space',
+            'Enter',
+            'Backspace',
+            'Tab',
+            'Escape',
+            'ArrowLeft',
+            'ArrowRight',
+            'ArrowUp',
+            'ArrowDown',
+        ];
+        for (const digit of '0123456789') {
+            keys.push(`Digit${digit}`);
+        }
+        signatureSet(keys.map((code) => actionForKeyboard(code)));
+        assert.strictEqual(
+            actionForKeyboard('NumpadEnter').id,
+            actionForKeyboard('Enter').id,
+        );
+        assert.strictEqual(
+            actionForKeyboard('Numpad3').id,
+            actionForKeyboard('Digit3').id,
+        );
+        assert.strictEqual(actionForKeyboard('F5').id, 'default');
+        assert.strictEqual(actionForKeyboard('ShiftLeft').id, 'default');
+        assert.strictEqual(actionForKeyboard('F5').sprite, 'swipe');
+
+        const mouse = [0, 1, 2, 3, 4].map((button) =>
+            actionForMouseButton(button),
+        );
+        signatureSet(mouse);
+        assert.strictEqual(actionForMouseButton(5).id, 'default');
+
+        const pads = [];
+        for (let index = 0; index <= 16; index++) {
+            pads.push(actionForGamepadButton(index));
+        }
+        signatureSet(pads);
+        assert.strictEqual(actionForGamepadButton(17).id, 'default');
+    });
+
+    test('Maps editor text the host can see and ignores output and pastes', () => {
+        assert.strictEqual(
+            actionForEditorChange({ text: 'a', rangeLength: 0 })?.id,
+            actionForKeyboard('KeyA').id,
+        );
+        assert.strictEqual(
+            actionForEditorChange({ text: '\n', rangeLength: 0 })?.id,
+            actionForKeyboard('Enter').id,
+        );
+        assert.strictEqual(
+            actionForEditorChange({ text: '', rangeLength: 1 })?.id,
+            actionForKeyboard('Backspace').id,
+        );
+        assert.strictEqual(
+            actionForEditorChange({ text: 'k', rangeLength: 4 })?.id,
+            actionForKeyboard('KeyK').id,
+        );
+        assert.strictEqual(
+            actionForEditorChange({ text: 'clipboard text', rangeLength: 0 }),
+            undefined,
+        );
+        assert.strictEqual(actionForTypedText('.').id, 'default');
+        assert.strictEqual(editorSchemeIsUserTyping('file'), true);
+        assert.strictEqual(editorSchemeIsUserTyping('untitled'), true);
+        assert.strictEqual(editorSchemeIsUserTyping('output'), false);
+        assert.strictEqual(
+            editorSchemeIsUserTyping('vscode-notebook-cell-output'),
+            false,
+        );
+    });
+
+    test('Falls back to a GIF the pet actually has', () => {
+        assert.strictEqual(spriteForPet('black-dog', 'lie'), 'lie');
+        assert.strictEqual(spriteForPet('pudding-dog', 'swipe'), 'swipe');
+        assert.strictEqual(spriteForPet('turtle', 'swipe'), 'walk');
+        assert.strictEqual(spriteForPet('deno', 'walk_fast'), 'swipe');
+        assert.strictEqual(spriteForPet('rocky', 'with_ball'), 'swipe');
+    });
+
+    test('Reports whether the panel can receive a gamepad', () => {
+        assert.strictEqual(probeGamepadApi({}), 'unavailable');
+        assert.strictEqual(
+            probeGamepadApi({
+                getGamepads: () => {
+                    throw new Error('blocked');
+                },
+            }),
+            'unavailable',
+        );
+        assert.strictEqual(
+            probeGamepadApi({ getGamepads: () => [] }),
+            'available',
+        );
+        const edges = gamepadPressEdges(
+            [
+                { pressed: true, value: 1 },
+                { pressed: false, value: 0.2 },
+                { pressed: false, value: 0.8 },
+            ],
+            [true, false, false],
+        );
+        assert.deepStrictEqual(edges.pressedIndexes, [2]);
+        assert.deepStrictEqual(edges.down, [true, false, true]);
+    });
+
+    test('Plays distinct GIF poses for keys without interrupting a ball chase', () => {
+        const image = document.createElement('img');
+        const speech = document.createElement('div');
+        const pet = pets.createPet(
+            PetType.blackDog,
+            image,
+            document.createElement('div'),
+            speech,
+            PetSize.small,
+            40,
+            0,
+            path.join(extensionRoot, 'media', 'black-dog', 'black'),
+            0,
+            'Zane',
+        );
+        assert.ok(pet instanceof BlackDog);
+        setPointerClientX(400);
+        try {
+            pet.recoverState({ currentStateEnum: States.walkRight });
+            const leftKey = actionForKeyboard('KeyA');
+            const rightKey = actionForKeyboard('KeyL');
+            pet.playBongo(leftKey);
+            assert.strictEqual(pet.canSwipe, false);
+            pet.nextFrame();
+            assert.strictEqual(pet.currentStateEnum, States.bongo);
+            assert.ok(
+                image.src.endsWith(
+                    `black_${spriteForPet('black-dog', leftKey.sprite)}_8fps.gif`,
+                ),
+            );
+            assert.strictEqual(image.style.transform, 'scaleX(-1)');
+            assert.notStrictEqual(speech.style.display, 'block');
+            assert.strictEqual(
+                pet.getState().currentStateEnum,
+                States.walkRight,
+            );
+
+            pet.playBongo(rightKey);
+            pet.nextFrame();
+            assert.ok(
+                image.src.endsWith(
+                    `black_${spriteForPet('black-dog', rightKey.sprite)}_8fps.gif`,
+                ),
+            );
+            assert.strictEqual(image.style.transform, 'scaleX(1)');
+            for (let frame = 0; frame < rightKey.holdFrames - 1; frame++) {
+                pet.nextFrame();
+            }
+            assert.strictEqual(pet.currentStateEnum, States.walkRight);
+
+            const canvas = document.createElement('canvas');
+            canvas.height = 400;
+            const ball = new BallState(10, 10, 0, 0);
+            pet.chase(ball, canvas);
+            pet.playBongo(leftKey);
+            assert.strictEqual(pet.currentStateEnum, States.chase);
+
+            const natural = actionForKeyboard('Space');
+            pet.recoverState({ currentStateEnum: States.sitIdle });
+            setPointerClientX(0);
+            pet.playBongo(natural);
+            pet.nextFrame();
+            assert.strictEqual(image.style.transform, 'scaleX(-1)');
+            setPointerClientX(500);
+            pet.nextFrame();
+            assert.strictEqual(image.style.transform, 'scaleX(1)');
+        } finally {
+            setPointerClientX(undefined);
+        }
+    });
+
+    test('Panel keydown uses the existing GIF and editor ids round-trip', () => {
+        const mockState = new MockState();
+        panel.allPets.reset();
+        panel.petPanelApp(
+            'https://test.com',
+            Theme.none,
+            ColorThemeKind.dark,
+            PetColor.yellow,
+            PetSize.small,
+            PetType.puddingDog,
+            false,
+            true,
+            mockState,
+            'on',
+        );
+        const created = panel.allPets.pets[0];
+        assert.ok(created);
+        assert.ok(created.pet instanceof PuddingDog);
+        created.pet.recoverState({ currentStateEnum: States.sitIdle });
+        document.dispatchEvent(
+            new window.KeyboardEvent('keydown', {
+                code: 'KeyW',
+                bubbles: true,
+            }),
+        );
+        created.pet.nextFrame();
+        const action = actionForKeyboard('KeyW');
+        assert.strictEqual(created.pet.currentStateEnum, States.bongo);
+        assert.ok(
+            created.el.src.endsWith(
+                `yellow_${spriteForPet('pudding-dog', action.sprite)}_8fps.gif`,
+            ),
+        );
+        document.dispatchEvent(
+            new window.MouseEvent('mousedown', { button: 2, bubbles: true }),
+        );
+        created.pet.nextFrame();
+        const mouse = actionForMouseButton(2);
+        assert.ok(
+            created.el.src.endsWith(
+                `yellow_${spriteForPet('pudding-dog', mouse.sprite)}_8fps.gif`,
+            ),
+        );
+        assert.notStrictEqual(action.id, mouse.id);
+        const reported = mockState
+            .getMessages()
+            .some((message) => message.command === 'bongo-gamepad');
+        assert.strictEqual(reported, true);
+        panel.allPets.reset();
+        setPointerClientX(undefined);
+    });
+
+    test('Shows the gamepad setting as unavailable when the panel cannot receive one', () => {
+        const manifest: {
+            contributes: {
+                configuration: {
+                    properties: Record<
+                        string,
+                        {
+                            enum?: string[];
+                            enumItemLabels?: string[];
+                            default?: string;
+                        }
+                    >;
+                }[];
+            };
+        } = JSON.parse(
+            readFileSync(path.join(extensionRoot, 'package.json'), 'utf8'),
+        );
+        const setting =
+            manifest.contributes.configuration[0].properties[
+                'vscode-pets.bongoGamepad'
+            ];
+        assert.deepStrictEqual(setting.enum, ['on', 'off', 'unavailable']);
+        assert.strictEqual(setting.default, 'on');
+        assert.strictEqual(
+            setting.enum?.length,
+            setting.enumItemLabels?.length,
+        );
+        const labels: Record<string, string> = JSON.parse(
+            readFileSync(path.join(extensionRoot, 'package.nls.json'), 'utf8'),
+        );
+        assert.ok(labels['vscode-pets.bongoGamepad.unavailable']);
+        const traditional: Record<string, string> = JSON.parse(
+            readFileSync(
+                path.join(extensionRoot, 'package.nls.zh-tw.json'),
+                'utf8',
+            ),
+        );
+        assert.ok(
+            traditional['vscode-pets.bongoGamepad.description'].includes(
+                '不可用',
+            ),
+        );
+        assert.ok(
+            traditional['vscode-pets.bongoGamepad.description'].includes(
+                '鍵盤',
+            ),
         );
     });
 });
