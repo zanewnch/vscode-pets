@@ -1,8 +1,8 @@
 import { PetColor } from '../../common/types';
-import { BasePetType } from '../basepettype';
 import { resolveState, States } from '../states';
+import { VitalsPet } from '../vitals';
 
-export class BlackDog extends BasePetType {
+export class BlackDog extends VitalsPet {
     label = 'black-dog';
     static possibleColors = [PetColor.black];
     sequence = {

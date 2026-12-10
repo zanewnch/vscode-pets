@@ -45,6 +45,16 @@ export interface IPetType {
 
 export class PetInstanceState {
     currentStateEnum: States | undefined;
+    // 飽食, 精力, and 好感 for 小黑狗 and 布丁狗. Whole points, 0–100.
+    satiety?: number;
+    energy?: number;
+    affection?: number;
+    // Bookkeeping so a reload keeps counting the same minute.
+    vitalsUpdatedAt?: number;
+    satietyProgressMs?: number;
+    // Leftover lie and walk time are kept apart, so a short lie still adds up.
+    lieProgressMs?: number;
+    moveProgressMs?: number;
 }
 
 export class PetElementState {

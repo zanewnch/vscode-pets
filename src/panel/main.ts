@@ -19,6 +19,7 @@ import {
 } from './pets';
 import { PetElementState, PetPanelState, setPointerClientX } from './states';
 import { THEMES } from './themes';
+import { rollCallLine } from './vitals';
 import {
     dynamicThrowOff,
     dynamicThrowOn,
@@ -423,9 +424,10 @@ export function petPanelApp(
                 pets.forEach((pet) => {
                     stateApi?.postMessage({
                         command: 'info',
-                        text: `${pet.pet.emoji} ${pet.pet.name} (${pet.color} ${pet.type}): ${pet.pet.hello}`,
+                        text: rollCallLine(pet),
                     });
                 });
+                saveState(stateApi);
                 break;
 
             case 'delete-pet':
