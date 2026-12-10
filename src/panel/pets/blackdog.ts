@@ -69,10 +69,7 @@ export class BlackDog extends VitalsPet {
     }
 
     swipe() {
-        if (
-            this.currentStateEnum === States.swipe ||
-            this.currentStateEnum === States.writingNotice
-        ) {
+        if (this.swipeBlocked()) {
             return;
         }
         this.holdState = this.currentState;

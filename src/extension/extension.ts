@@ -17,6 +17,8 @@ import {
 import { randomName } from '../common/names';
 import * as localize from '../common/localize';
 import { availableColors, normalizeColor } from '../panel/pets';
+import { localReactionMessage, reminderMessage } from '../common/reactions';
+import { registerLocalReactions } from './local-events';
 
 const EXTRA_PETS_KEY = 'vscode-pets.extra-pets';
 const EXTRA_PETS_KEY_TYPES = EXTRA_PETS_KEY + '.types';
@@ -416,6 +418,40 @@ export function activate(context: vscode.ExtensionContext) {
             webviewViewProvider,
         ),
     );
+
+    onPanelReady = registerLocalReactions(context, (message) => {
+        let webview: vscode.Webview | undefined;
+        try {
+            webview = getWebview();
+        } catch {
+            return;
+        }
+        if (!webview) {
+            return;
+        }
+        if (message.command === 'local-reaction') {
+            const safe = localReactionMessage(message.reaction);
+            if (safe) {
+                void webview.postMessage(safe);
+            }
+            return;
+        }
+        if (message.command === 'reminder') {
+            const safe = reminderMessage(message.text);
+            if (safe) {
+                void webview.postMessage(safe);
+            }
+            return;
+        }
+        if (
+            message.command === 'focus-start' ||
+            message.command === 'focus-cancel' ||
+            message.command === 'focus-complete' ||
+            message.command === 'feed-treat'
+        ) {
+            void webview.postMessage({ command: message.command });
+        }
+    }).onPanelReady;
 
     context.subscriptions.push(
         vscode.commands.registerCommand('vscode-pets.throw-ball', () => {
@@ -1163,8 +1199,13 @@ class PetWebviewContainer implements IPetPanel {
     }
 }
 
+let onPanelReady: () => void = () => undefined;
+
 function handleWebviewMessage(message: WebviewMessage) {
     switch (message.command) {
+        case 'panel-ready':
+            onPanelReady();
+            return;
         case 'alert':
             void vscode.window.showErrorMessage(message.text);
             return;

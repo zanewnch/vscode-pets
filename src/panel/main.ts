@@ -50,6 +50,8 @@ export function notifyEditorTextChanged(): void {
     });
 }
 var petCounter: number;
+var focusPose = false;
+var panelMessageListener: ((event: MessageEvent) => void) | undefined;
 
 function handleMouseOver(e: MouseEvent) {
     var el = e.currentTarget as HTMLDivElement;
@@ -171,6 +173,7 @@ export function saveState(stateApi?: VscodeStateApi) {
         });
     });
     state.petCounter = petCounter;
+    state.focusPose = focusPose;
     stateApi?.setState(state);
 }
 
@@ -325,6 +328,7 @@ export function petPanelApp(
 
     // New session
     var state = stateApi?.getState();
+    focusPose = state?.focusPose === true;
     if (!state) {
         console.log('No state, starting a new session.');
         petCounter = 1;
@@ -346,6 +350,11 @@ export function petPanelApp(
     } else {
         console.log('Recovering state - ', state);
         recoverState(basePetUri, petSize, floor, stateApi);
+        if (focusPose) {
+            allPets.pets.forEach((pet) => {
+                pet.pet.beginFocus();
+            });
+        }
     }
 
     initCanvas(PET_CANVAS_ID);
@@ -390,8 +399,12 @@ export function petPanelApp(
         windowLoaded = true;
     });
 
-    // Handle messages sent from the extension to the webview
-    window.addEventListener('message', (event): void => {
+    // Handle messages sent from the extension to the webview.
+    // A reloaded page replaces this listener so a saved event is handled once.
+    if (panelMessageListener) {
+        window.removeEventListener('message', panelMessageListener);
+    }
+    panelMessageListener = (event): void => {
         const message = event.data; // The json data that the extension sent
         switch (message.command) {
             case 'throw-with-mouse':
@@ -405,20 +418,22 @@ export function petPanelApp(
                 throwAndChase(allPets.pets);
                 break;
             case 'spawn-pet':
-                allPets.push(
-                    addPetToPanel(
-                        message.type,
-                        basePetUri,
-                        message.color,
-                        petSize,
-                        randomStartPosition(),
-                        floor,
-                        floor,
-                        message.name ?? randomName(message.type),
-                        stateApi,
-                        true,
-                    ),
+                const spawned = addPetToPanel(
+                    message.type,
+                    basePetUri,
+                    message.color,
+                    petSize,
+                    randomStartPosition(),
+                    floor,
+                    floor,
+                    message.name ?? randomName(message.type),
+                    stateApi,
+                    true,
                 );
+                allPets.push(spawned);
+                if (focusPose) {
+                    spawned.pet.beginFocus();
+                }
                 saveState(stateApi);
                 break;
 
@@ -489,8 +504,72 @@ export function petPanelApp(
             case 'tick':
                 onTick();
                 break;
+            case 'local-reaction':
+                allPets.pets.forEach((pet) => {
+                    pet.pet.showLocalReaction(message.reaction);
+                });
+                break;
+            case 'reminder':
+                allPets.pets.forEach((pet) => {
+                    pet.pet.showReminder(message.text);
+                });
+                break;
+            case 'focus-start':
+                focusPose = true;
+                allPets.pets.forEach((pet) => {
+                    pet.pet.beginFocus();
+                });
+                saveState(stateApi);
+                break;
+            case 'focus-complete': {
+                focusPose = false;
+                let treatGiven = false;
+                allPets.pets.forEach((pet) => {
+                    if (!pet.pet.endFocus(true)) {
+                        return;
+                    }
+                    if (!treatGiven) {
+                        treatGiven = pet.pet.giveTreat();
+                    }
+                });
+                if (!treatGiven) {
+                    for (const pet of allPets.pets) {
+                        if (!pet.pet.rewardFocus()) {
+                            continue;
+                        }
+                        if (!treatGiven) {
+                            treatGiven = pet.pet.giveTreat();
+                        }
+                    }
+                }
+                saveState(stateApi);
+                break;
+            }
+            case 'focus-cancel':
+                focusPose = false;
+                allPets.pets.forEach((pet) => {
+                    pet.pet.endFocus(false);
+                });
+                saveState(stateApi);
+                break;
+            case 'feed-treat': {
+                let fed = false;
+                allPets.pets.forEach((pet) => {
+                    if (pet.pet.feedTreat()) {
+                        fed = true;
+                    }
+                });
+                if (!fed) {
+                    stateApi?.postMessage({
+                        command: 'info',
+                        text: '還沒有點心',
+                    });
+                }
+                break;
+            }
         }
-    });
+    };
+    window.addEventListener('message', panelMessageListener);
 
     window.addEventListener('resize', function () {
         initCanvas(PET_CANVAS_ID);
@@ -501,5 +580,10 @@ export function petPanelApp(
         if (themeInfo.effect) {
             themeInfo.effect.handleResize();
         }
+    });
+
+    stateApi?.postMessage({
+        command: 'panel-ready',
+        text: '',
     });
 }

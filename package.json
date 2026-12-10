@@ -163,6 +163,26 @@
                     "dark": "media/icon/dark-paintcan.svg",
                     "light": "media/icon/light-paintcan.svg"
                 }
+            },
+            {
+                "command": "vscode-pets.start-focus",
+                "title": "%vscode-pets.start-focus.title%",
+                "category": "Pet Coding"
+            },
+            {
+                "command": "vscode-pets.cancel-focus",
+                "title": "%vscode-pets.cancel-focus.title%",
+                "category": "Pet Coding"
+            },
+            {
+                "command": "vscode-pets.feed-treat",
+                "title": "%vscode-pets.feed-treat.title%",
+                "category": "Pet Coding"
+            },
+            {
+                "command": "vscode-pets.set-reminder",
+                "title": "%vscode-pets.set-reminder.title%",
+                "category": "Pet Coding"
             }
         ],
         "configuration": [
