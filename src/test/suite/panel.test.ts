@@ -1844,6 +1844,7 @@ suite('Exclusive Pets (Zane & Luna) Test Suite', () => {
         window.dispatchEvent(
             new window.MouseEvent('mousemove', {
                 clientX: 90,
+                buttons: 1,
                 bubbles: true,
             }),
         );
@@ -2094,6 +2095,135 @@ suite('Exclusive Pets (Zane & Luna) Test Suite', () => {
             .find((message) => message.command === 'desk-choice');
         assert.strictEqual(choice?.text, DESK_PHRASE.decline);
         panel.allPets.reset();
+    });
+
+    test('A permission button press does not throw the ball', () => {
+        setPointerClientX(undefined);
+        const mockState = new MockState();
+        panel.allPets.reset();
+        mockState.reset();
+        panel.petPanelApp(
+            'https://test.com',
+            Theme.none,
+            ColorThemeKind.dark,
+            PetColor.black,
+            PetSize.small,
+            PetType.blackDog,
+            true,
+            true,
+            mockState,
+        );
+        window.dispatchEvent(
+            new window.MessageEvent('message', {
+                data: { command: 'desk-signal', signal: 'permission' },
+            }),
+        );
+        const element = panel.allPets.pets[0];
+        const button = element.speech.querySelector('button');
+        assert.ok(button);
+        button.dispatchEvent(
+            new window.MouseEvent('mousedown', {
+                button: 0,
+                clientX: 12,
+                clientY: 12,
+                bubbles: true,
+            }),
+        );
+        assert.strictEqual(readState(element.pet), States.sitIdle);
+        panel.allPets.reset();
+    });
+
+    test('Leaving the panel releases a floor drag', () => {
+        setPointerClientX(undefined);
+        window.innerWidth = 800;
+        const mockState = new MockState();
+        panel.allPets.reset();
+        mockState.reset();
+        panel.petPanelApp(
+            'https://test.com',
+            Theme.none,
+            ColorThemeKind.dark,
+            PetColor.black,
+            PetSize.small,
+            PetType.blackDog,
+            false,
+            true,
+            mockState,
+        );
+        const element = panel.allPets.pets[0];
+        element.pet.recoverState({ currentStateEnum: States.walkRight });
+        element.pet.positionLeft(40);
+        element.collision.dispatchEvent(
+            new window.MouseEvent('mousedown', {
+                button: 0,
+                clientX: 40,
+                bubbles: true,
+            }),
+        );
+        window.dispatchEvent(
+            new window.MouseEvent('mousemove', {
+                clientX: 100,
+                buttons: 1,
+                bubbles: true,
+            }),
+        );
+        assert.strictEqual(element.pet.left, 100);
+        document.documentElement.dispatchEvent(
+            new window.MouseEvent('mouseleave', { bubbles: true }),
+        );
+        setPointerClientX(undefined);
+        const parked = element.pet.left;
+        element.pet.nextFrame();
+        assert.ok(element.pet.left > parked);
+        panel.allPets.reset();
+    });
+
+    test('A writing pause gives the desk prompt back', () => {
+        setPointerClientX(undefined);
+        const { pet, speech } = createExclusivePet(
+            PetType.blackDog,
+            PetColor.black,
+            'Zane',
+        );
+        pet.recoverState({ currentStateEnum: States.walkRight });
+        assert.strictEqual(pet.applyDeskSignal('think'), true);
+        assert.strictEqual(pet.noticeEditorWriting(), true);
+        assert.strictEqual(speech.textContent, '你在寫東西');
+        for (let frame = 0; frame < WRITING_NOTICE_FRAMES; frame++) {
+            pet.nextFrame();
+        }
+        assert.strictEqual(speech.textContent, DESK_PHRASE.think);
+        assert.strictEqual(pet.currentStateEnum, States.sitIdle);
+
+        let chosen = '';
+        assert.strictEqual(
+            pet.applyDeskSignal('permission', DESK_PHRASE.ask, (choice) => {
+                chosen = choice;
+            }),
+            true,
+        );
+        assert.strictEqual(pet.noticeEditorWriting(), true);
+        for (let frame = 0; frame < WRITING_NOTICE_FRAMES; frame++) {
+            pet.nextFrame();
+        }
+        assert.strictEqual(readBubble(speech).includes(DESK_PHRASE.ask), true);
+        const decline = speech.querySelectorAll('button')[1];
+        decline.dispatchEvent(
+            new window.MouseEvent('click', { bubbles: true }),
+        );
+        assert.strictEqual(chosen, DESK_PHRASE.decline);
+    });
+
+    test('The speech bubble stacks above the foreground layer', () => {
+        const css = readFileSync(
+            path.join(extensionRoot, 'media', 'pets.css'),
+            'utf8',
+        );
+        const bubble = Number(css.match(/--bubble-z-index:\s*(\d+)/)?.[1]);
+        const foreground = Number(
+            css.match(/--foreground-z-index:\s*(\d+)/)?.[1],
+        );
+        assert.ok(bubble > foreground);
     });
 });
 

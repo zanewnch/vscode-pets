@@ -137,6 +137,21 @@ function notePetClick(el: HTMLDivElement, pet: IPetType) {
     }, PET_CLICK_SPAN_MS);
 }
 
+function finishActiveDrag(countClick: boolean) {
+    const drag = activeDrag;
+    activeDrag = undefined;
+    if (!drag) {
+        return;
+    }
+    if (drag.dragging) {
+        drag.pet.endFloorDrag();
+        return;
+    }
+    if (countClick && !drag.pulled) {
+        notePetClick(drag.collision, drag.pet);
+    }
+}
+
 function bindDragListeners() {
     if (dragListenersBound) {
         return;
@@ -144,6 +159,11 @@ function bindDragListeners() {
     dragListenersBound = true;
     window.addEventListener('mousemove', (event) => {
         if (!activeDrag) {
+            return;
+        }
+        // The button went up outside the webview, so this move is the release.
+        if (event.buttons === 0) {
+            finishActiveDrag(true);
             return;
         }
         const dx = event.clientX - activeDrag.startX;
@@ -156,18 +176,14 @@ function bindDragListeners() {
         }
     });
     window.addEventListener('mouseup', () => {
-        const drag = activeDrag;
-        activeDrag = undefined;
-        if (!drag) {
-            return;
-        }
-        if (drag.dragging) {
-            drag.pet.endFloorDrag();
-            return;
-        }
-        if (!drag.pulled) {
-            notePetClick(drag.collision, drag.pet);
-        }
+        finishActiveDrag(true);
+    });
+    // Releasing past the webview edge never delivers mouseup here.
+    document.documentElement.addEventListener('mouseleave', () => {
+        finishActiveDrag(false);
+    });
+    window.addEventListener('blur', () => {
+        finishActiveDrag(false);
     });
 }
 

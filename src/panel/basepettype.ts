@@ -517,6 +517,9 @@ export abstract class BasePetType implements IPetType {
         allow.type = 'button';
         allow.className = 'desk-choice';
         allow.textContent = DESK_PHRASE.allow;
+        allow.addEventListener('mousedown', (event) => {
+            event.stopPropagation();
+        });
         allow.addEventListener('click', (event) => {
             event.preventDefault();
             event.stopPropagation();
@@ -526,6 +529,9 @@ export abstract class BasePetType implements IPetType {
         decline.type = 'button';
         decline.className = 'desk-choice secondary';
         decline.textContent = DESK_PHRASE.decline;
+        decline.addEventListener('mousedown', (event) => {
+            event.stopPropagation();
+        });
         decline.addEventListener('click', (event) => {
             event.preventDefault();
             event.stopPropagation();
@@ -535,23 +541,29 @@ export abstract class BasePetType implements IPetType {
         this.speech.style.display = 'block';
     }
 
+    private showDeskBubble() {
+        if (this.deskPose === 'sleep') {
+            this.showHeldLine(DESK_PHRASE.asleep);
+            return;
+        }
+        if (this.deskPose === 'think') {
+            this.showHeldLine(DESK_PHRASE.think);
+            return;
+        }
+        if (this.deskPose === 'type') {
+            this.hideSpeechBubble();
+            return;
+        }
+        if (this.deskPose === 'permission') {
+            this.showPermissionLine(this.permissionText);
+        }
+    }
+
     private commitDesk(pose: DeskPose) {
         this.deskPose = pose;
         this.dragging = false;
         this.enterState(this.stateForPose(pose));
-        if (pose === 'sleep') {
-            this.showHeldLine(DESK_PHRASE.asleep);
-            return;
-        }
-        if (pose === 'think') {
-            this.showHeldLine(DESK_PHRASE.think);
-            return;
-        }
-        if (pose === 'type') {
-            this.hideSpeechBubble();
-            return;
-        }
-        this.showPermissionLine(this.permissionText);
+        this.showDeskBubble();
     }
 
     private restartDesk() {
@@ -848,6 +860,8 @@ export abstract class BasePetType implements IPetType {
                 this.holdStateEnum = undefined;
                 if (leavingWriting) {
                     this.hideSpeechBubble();
+                    // The writing line replaced a desk prompt. Put that prompt back.
+                    this.showDeskBubble();
                 }
                 return;
             }
