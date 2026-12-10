@@ -79,6 +79,7 @@ export class Squirrel extends BasePetType {
                     States.walkRight,
                     States.runRight,
                     States.walkLeft,
+                    States.climbWallRight,
                 ],
             },
             {
@@ -99,6 +100,7 @@ export class Squirrel extends BasePetType {
                     States.runRight,
                     States.walkLeft,
                     States.walkRight,
+                    States.climbWallRight,
                 ],
             },
             {
@@ -120,6 +122,7 @@ export class Squirrel extends BasePetType {
                     States.walkRight,
                     States.walkRight,
                     States.standRight,
+                    States.climbWallRight,
                 ],
             },
             {
@@ -138,6 +141,10 @@ export class Squirrel extends BasePetType {
                 possibleNextStates: [States.wallDigLeft],
             },
             {
+                state: States.climbWallRight,
+                possibleNextStates: [States.wallHangRight],
+            },
+            {
                 state: States.wallDigLeft,
                 possibleNextStates: [States.wallNap],
             },
@@ -147,11 +154,33 @@ export class Squirrel extends BasePetType {
             },
             {
                 state: States.wallHangLeft,
-                possibleNextStates: [States.jumpDownLeft],
+                possibleNextStates: [States.jumpDownLeft, States.climbWallLeft],
+            },
+            {
+                state: States.wallHangRight,
+                possibleNextStates: [
+                    States.jumpDownRight,
+                    States.climbWallRight,
+                ],
             },
             {
                 state: States.jumpDownLeft,
                 possibleNextStates: [States.land],
+            },
+            {
+                state: States.jumpDownRight,
+                possibleNextStates: [States.land],
+            },
+            {
+                state: States.ceilingCrawlLeft,
+                possibleNextStates: [States.jumpDownLeft, States.wallHangLeft],
+            },
+            {
+                state: States.ceilingCrawlRight,
+                possibleNextStates: [
+                    States.jumpDownRight,
+                    States.wallHangRight,
+                ],
             },
             {
                 state: States.land,

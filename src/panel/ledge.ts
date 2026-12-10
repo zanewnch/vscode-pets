@@ -27,3 +27,36 @@ export function floorSurface(floor: number): HorizontalSurface {
         bottom: floor,
     };
 }
+
+/**
+ * The sill counts only when the pet's left edge is on it. A sprite that
+ * merely crosses the near edge while clinging to the wall is not over it.
+ * The floor still uses the full sprite span. Pets without climb sprites
+ * never receive the ledge, and the floor is the fallback.
+ */
+export function nextSurfaceUnder(
+    label: string,
+    floor: number,
+    left: number,
+    right: number,
+    currentBottom: number,
+): HorizontalSurface {
+    const candidates: HorizontalSurface[] = [floorSurface(floor)];
+    if (mayStandOnLedge(label)) {
+        candidates.push(LEDGE);
+    }
+    let landing = floorSurface(floor);
+    for (const surface of candidates) {
+        const overlaps =
+            surface === LEDGE
+                ? left >= surface.left && left < surface.right
+                : left < surface.right && right > surface.left;
+        if (!overlaps || surface.bottom >= currentBottom) {
+            continue;
+        }
+        if (surface.bottom >= landing.bottom) {
+            landing = surface;
+        }
+    }
+    return landing;
+}
