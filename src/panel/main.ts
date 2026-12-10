@@ -42,6 +42,13 @@ declare global {
 }
 
 export var allPets: IPetCollection = new PetCollection();
+
+/** The extension host saw an editor text change. The text stays there. */
+export function notifyEditorTextChanged(): void {
+    allPets.pets.forEach((pet) => {
+        pet.pet.noticeEditorWriting();
+    });
+}
 var petCounter: number;
 var focusPose = false;
 var panelMessageListener: ((event: MessageEvent) => void) | undefined;
@@ -51,6 +58,15 @@ function handleMouseOver(e: MouseEvent) {
     allPets.pets.forEach((element) => {
         if (element.collision === el && element.pet.canSwipe) {
             element.pet.swipe();
+        }
+    });
+}
+
+function handleDoubleClick(e: MouseEvent) {
+    var el = e.currentTarget as HTMLDivElement;
+    allPets.pets.forEach((element) => {
+        if (element.collision === el) {
+            element.pet.waveInPlace();
         }
     });
 }
@@ -65,6 +81,7 @@ function startAnimations(
     }
 
     collision.addEventListener('mouseover', handleMouseOver);
+    collision.addEventListener('dblclick', handleDoubleClick);
 }
 
 function addPetToPanel(
@@ -480,6 +497,9 @@ export function petPanelApp(
                 } else if (themeInfo.effect && !message.disabled) {
                     themeInfo.effect.enable();
                 }
+                break;
+            case 'editor-text-changed':
+                notifyEditorTextChanged();
                 break;
             case 'tick':
                 onTick();

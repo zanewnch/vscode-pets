@@ -30,6 +30,40 @@ const DEFAULT_PET_TYPE = PetType.cat;
 const DEFAULT_POSITION = ExtPosition.panel;
 const DEFAULT_THEME = Theme.none;
 
+export const EDITOR_TEXT_CHANGED_COMMAND = 'editor-text-changed';
+
+/**
+ * A real edit in an open editor. The message carries no text, path, or name.
+ * Output channels and other hidden documents are not editors.
+ */
+export function messageForEditorTextChange(
+    event: vscode.TextDocumentChangeEvent,
+): { command: typeof EDITOR_TEXT_CHANGED_COMMAND } | undefined {
+    if (event.contentChanges.length === 0) {
+        return undefined;
+    }
+    const openInEditor = vscode.window.visibleTextEditors.some(
+        (editor) => editor.document === event.document,
+    );
+    if (!openInEditor) {
+        return undefined;
+    }
+    return { command: EDITOR_TEXT_CHANGED_COMMAND };
+}
+
+function postEditorTextChanged(message: { command: string }): void {
+    let webview: vscode.Webview | undefined;
+    try {
+        webview = getWebview();
+    } catch {
+        return;
+    }
+    if (!webview) {
+        return;
+    }
+    void webview.postMessage(message);
+}
+
 class PetQuickPickItem implements vscode.QuickPickItem {
     constructor(
         public readonly name_: string,
@@ -352,6 +386,14 @@ export function activate(context: vscode.ExtensionContext) {
         vscode.window.onDidChangeActiveTextEditor(
             updateExtensionPositionContext,
         ),
+    );
+    context.subscriptions.push(
+        vscode.workspace.onDidChangeTextDocument((event) => {
+            const message = messageForEditorTextChange(event);
+            if (message) {
+                postEditorTextChanged(message);
+            }
+        }),
     );
     updateStatusBar();
 
