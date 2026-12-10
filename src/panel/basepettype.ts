@@ -7,13 +7,17 @@ import {
     resolveState,
     PetInstanceState,
     isStateAboveGround,
+    isFloorWanderState,
     BallState,
     ChaseState,
+    ChaseCursorState,
     HorizontalDirection,
     FrameResult,
     WritingNoticeState,
     EDITOR_WRITING_LINE,
+    getPointerClientX,
 } from './states';
+import { floorSurface, LEDGE, mayStandOnLedge } from './ledge';
 
 export class InvalidStateError extends Error {
     fromState: States;
@@ -38,6 +42,9 @@ export abstract class BasePetType implements IPetType {
     currentStateEnum: States;
     holdState: IState | undefined;
     holdStateEnum: States | undefined;
+    private wanderState: IState | undefined;
+    private wanderStateEnum: States | undefined;
+    private _onLedge = false;
     private el: HTMLImageElement;
     private collision: HTMLDivElement;
     private speech: HTMLDivElement;
@@ -159,15 +166,42 @@ export abstract class BasePetType implements IPetType {
         return this._floor;
     }
 
+    get surface() {
+        if (this._onLedge) {
+            return LEDGE;
+        }
+        return floorSurface(this._floor);
+    }
+
+    considerLedge(allowInitialPlacement: boolean): void {
+        if (!mayStandOnLedge(this.label)) {
+            return;
+        }
+        const inside =
+            allowInitialPlacement &&
+            this._left >= LEDGE.left &&
+            this._left < LEDGE.right;
+        if (this._bottom === LEDGE.bottom || inside) {
+            this._onLedge = true;
+            this.positionBottom(LEDGE.bottom);
+        }
+    }
+
     get hello(): string {
         // return the sound of the name of the animal
         return ` says hello 👋!`;
     }
 
     getState(): PetInstanceState {
-        // Temporary states puts the real state in holdStateEnum which is not persisted
+        // Swipe keeps the interrupted state in holdStateEnum.
+        // Cursor chase keeps the wander state and is not in the sequence.
+        const wandered =
+            this.currentStateEnum === States.chaseCursor
+                ? this.wanderStateEnum
+                : undefined;
         return {
-            currentStateEnum: this.holdStateEnum ?? this.currentStateEnum,
+            currentStateEnum:
+                this.holdStateEnum ?? wandered ?? this.currentStateEnum,
         };
     }
 
@@ -228,16 +262,17 @@ export abstract class BasePetType implements IPetType {
         this.currentState = resolveState(this.currentStateEnum, this);
 
         if (!isStateAboveGround(this.currentStateEnum)) {
-            // Reset the bottom of the sprite to the floor as the theme
-            // has likely changed.
-            this.positionBottom(this.floor);
+            // Floor pets follow the theme floor. A pet already on the ledge
+            // keeps that surface instead of dropping.
+            this.positionBottom(this.surface.bottom);
         }
     }
 
     get canSwipe() {
         return (
             this.currentStateEnum !== States.writingNotice &&
-            !isStateAboveGround(this.currentStateEnum)
+            !isStateAboveGround(this.currentStateEnum) &&
+            this.currentStateEnum !== States.chaseCursor
         );
     }
 
@@ -254,6 +289,12 @@ export abstract class BasePetType implements IPetType {
             clearTimeout(this.speechTimer);
             this.speechTimer = undefined;
         }
+    }
+
+    get hasLie(): boolean {
+        return this.sequence.sequenceStates.some(
+            (node) => node.state === States.lie,
+        );
     }
 
     showSpeechBubble(message: string, duration: number = 3000) {
@@ -350,6 +391,38 @@ export abstract class BasePetType implements IPetType {
         this.showSpeechBubble('👋');
     }
 
+    /// Other pets ignore a double-tap. Black dog and pudding dog override this.
+    waveInPlace(): boolean {
+        return false;
+    }
+
+    /// Play the existing swipe GIF in place, then resume the same floor action.
+    /// Does not open a bubble, and does not start during chase or a script.
+    /// A hover wave already uses that GIF; a double-tap during it replays the
+    /// GIF without replacing the floor action or opening another bubble.
+    protected waveOnFloor(): boolean {
+        if (this.hasFriend && this.friend?.isPlaying) {
+            return false;
+        }
+        if (isFloorWanderState(this.currentStateEnum)) {
+            this.holdState = this.currentState;
+            this.holdStateEnum = this.currentStateEnum;
+            this.currentStateEnum = States.swipe;
+            this.currentState = resolveState(this.currentStateEnum, this);
+            return true;
+        }
+        if (
+            this.currentStateEnum === States.swipe &&
+            this.holdState !== undefined &&
+            this.holdStateEnum !== undefined &&
+            isFloorWanderState(this.holdStateEnum)
+        ) {
+            this.currentState = resolveState(States.swipe, this);
+            return true;
+        }
+        return false;
+    }
+
     chase(ballState: BallState, canvas: HTMLCanvasElement) {
         this.abandonWritingNotice();
         this.currentStateEnum = States.chase;
@@ -390,15 +463,7 @@ export abstract class BasePetType implements IPetType {
     }
 
     nextFrame() {
-        if (
-            this.currentState.horizontalDirection === HorizontalDirection.left
-        ) {
-            this.faceLeft();
-        } else if (
-            this.currentState.horizontalDirection === HorizontalDirection.right
-        ) {
-            this.faceRight();
-        }
+        this.faceCurrentFrame();
         this.setAnimation(this.currentState.spriteLabel);
 
         // What's my buddy doing?
@@ -418,12 +483,20 @@ export abstract class BasePetType implements IPetType {
             }
         }
 
+        this.maybeStartCursorChase();
+
         var frameResult = this.currentState.nextFrame();
         if (frameResult === FrameResult.stateComplete) {
-            // If recovering from swipe or the writing pause..
-            if (this.holdState && this.holdStateEnum) {
-                const leavingWriting =
-                    this.currentStateEnum === States.writingNotice;
+            // A double-tap or hover wave, and the writing pause, hold the
+            // interrupted action and resume it. Ball chase and friend chase
+            // follow their own sequence instead of restoring that held action.
+            const leavingWriting =
+                this.currentStateEnum === States.writingNotice;
+            if (
+                (this.currentStateEnum === States.swipe || leavingWriting) &&
+                this.holdState &&
+                this.holdStateEnum
+            ) {
                 this.currentState = this.holdState;
                 this.currentStateEnum = this.holdStateEnum;
                 this.holdState = undefined;
@@ -433,20 +506,138 @@ export abstract class BasePetType implements IPetType {
                 }
                 return;
             }
+            this.holdState = undefined;
+            this.holdStateEnum = undefined;
 
-            var nextState = this.chooseNextState(this.currentStateEnum);
+            var nextState = this.nextStateAfter(this.currentStateEnum);
             this.currentState = resolveState(nextState, this);
             this.currentStateEnum = nextState;
         } else if (frameResult === FrameResult.stateCancel) {
-            if (this.currentStateEnum === States.chase) {
+            this.holdState = undefined;
+            this.holdStateEnum = undefined;
+            if (
+                this.currentStateEnum === States.chase ||
+                this.currentStateEnum === States.chaseFriend
+            ) {
                 var nextState = this.chooseNextState(States.idleWithBall);
                 this.currentState = resolveState(nextState, this);
                 this.currentStateEnum = nextState;
-            } else if (this.currentStateEnum === States.chaseFriend) {
-                var nextState = this.chooseNextState(States.idleWithBall);
-                this.currentState = resolveState(nextState, this);
-                this.currentStateEnum = nextState;
+            } else if (this.currentStateEnum === States.chaseCursor) {
+                this.resumeWander();
             }
+        }
+    }
+
+    private nextStateAfter(fromState: States): States {
+        if (
+            this.isGroundLocomotion(fromState) &&
+            this.reachedLedgeEndAwayFromLeftWall()
+        ) {
+            return this.sitOrTurn(fromState);
+        }
+        return this.chooseNextState(fromState);
+    }
+
+    private isGroundLocomotion(state: States): boolean {
+        return (
+            state === States.walkLeft ||
+            state === States.walkRight ||
+            state === States.runLeft ||
+            state === States.runRight
+        );
+    }
+
+    private reachedLedgeEndAwayFromLeftWall(): boolean {
+        if (!this._onLedge) {
+            return false;
+        }
+        const surface = this.surface;
+        const atLeft = this.left <= surface.left;
+        const atRight = this.left + this.width >= surface.right;
+        if (atLeft && surface.left <= 0) {
+            return false;
+        }
+        return atLeft || atRight;
+    }
+
+    private sitOrTurn(fromState: States): States {
+        const goingLeft =
+            fromState === States.walkLeft || fromState === States.runLeft;
+        const candidates = [
+            States.sitIdle,
+            goingLeft ? States.walkRight : States.walkLeft,
+            goingLeft ? States.runRight : States.runLeft,
+        ];
+        const options = candidates.filter((state) =>
+            this.sequence.sequenceStates.some((node) => node.state === state),
+        );
+        if (options.length === 0) {
+            return this.sequence.startingState;
+        }
+        const idx = Math.floor(Math.random() * options.length);
+        return options[idx];
+    }
+
+    private maybeStartCursorChase() {
+        if (getPointerClientX() === undefined || !this.canChase) {
+            return;
+        }
+        if (
+            this.currentStateEnum === States.chase ||
+            this.currentStateEnum === States.chaseFriend ||
+            this.currentStateEnum === States.swipe ||
+            this.currentStateEnum === States.chaseCursor
+        ) {
+            return;
+        }
+        this.wanderState = this.currentState;
+        this.wanderStateEnum = this.currentStateEnum;
+        this.currentStateEnum = States.chaseCursor;
+        this.currentState = new ChaseCursorState(this);
+    }
+
+    private resumeWander() {
+        const saved = this.wanderState;
+        const savedEnum = this.wanderStateEnum;
+        this.wanderState = undefined;
+        this.wanderStateEnum = undefined;
+        if (
+            saved &&
+            savedEnum &&
+            this.sequence.sequenceStates.some(
+                (node) => node.state === savedEnum,
+            )
+        ) {
+            this.currentState = saved;
+            this.currentStateEnum = savedEnum;
+            return;
+        }
+        this.currentStateEnum = this.sequence.startingState;
+        this.currentState = resolveState(this.currentStateEnum, this);
+    }
+
+    private faceCurrentFrame() {
+        const pointerX = getPointerClientX();
+        if (
+            pointerX !== undefined &&
+            this.currentStateEnum !== States.chase &&
+            this.currentStateEnum !== States.chaseFriend
+        ) {
+            if (this.left > pointerX) {
+                this.faceLeft();
+            } else {
+                this.faceRight();
+            }
+            return;
+        }
+        if (
+            this.currentState.horizontalDirection === HorizontalDirection.left
+        ) {
+            this.faceLeft();
+        } else if (
+            this.currentState.horizontalDirection === HorizontalDirection.right
+        ) {
+            this.faceRight();
         }
     }
 

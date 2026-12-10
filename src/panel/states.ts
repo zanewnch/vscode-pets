@@ -6,7 +6,9 @@ export interface IPetType {
     // Special methods for actions
     canSwipe: boolean;
     canChase: boolean;
+    hasLie: boolean;
     swipe(): void;
+    waveInPlace(): boolean;
     chase(ballState: BallState, canvas: HTMLCanvasElement): void;
     speed: number;
     climbSpeed: number;
@@ -27,6 +29,8 @@ export interface IPetType {
     positionLeft(left: number): void;
     width: number;
     floor: number;
+    surface: { left: number; right: number; bottom: number };
+    considerLedge(allowInitialPlacement: boolean): void;
 
     // Friends API
     name: string;
@@ -43,6 +47,16 @@ export interface IPetType {
 
 export class PetInstanceState {
     currentStateEnum: States | undefined;
+    // 飽食, 精力, and 好感 for 小黑狗 and 布丁狗. Whole points, 0–100.
+    satiety?: number;
+    energy?: number;
+    affection?: number;
+    // Bookkeeping so a reload keeps counting the same minute.
+    vitalsUpdatedAt?: number;
+    satietyProgressMs?: number;
+    // Leftover lie and walk time are kept apart, so a short lie still adds up.
+    lieProgressMs?: number;
+    moveProgressMs?: number;
 }
 
 export class PetElementState {
@@ -83,9 +97,9 @@ export const enum States {
     idleWithBall = 'idle-with-ball',
     chase = 'chase',
     chaseFriend = 'chase-friend',
+    chaseCursor = 'chase-cursor',
     standRight = 'stand-right',
     standLeft = 'stand-left',
-    chaseCursor = 'chase-cursor',
     writingNotice = 'writing-notice',
 }
 
@@ -94,6 +108,16 @@ export enum FrameResult {
     stateComplete,
     // Special states
     stateCancel,
+}
+
+let pointerClientX: number | undefined;
+
+export function setPointerClientX(clientX: number | undefined): void {
+    pointerClientX = clientX;
+}
+
+export function getPointerClientX(): number | undefined {
+    return pointerClientX;
 }
 
 export class BallState {
@@ -120,6 +144,19 @@ export function isStateAboveGround(state: States): boolean {
         state === States.jumpDownLeft ||
         state === States.land ||
         state === States.wallHangLeft
+    );
+}
+
+/// Floor wandering is the random sit, lie, walk, and run loop.
+/// Ball chase, friend chase, holding the ball, and scripted sequences are not.
+export function isFloorWanderState(state: States): boolean {
+    return (
+        state === States.sitIdle ||
+        state === States.lie ||
+        state === States.walkRight ||
+        state === States.walkLeft ||
+        state === States.runRight ||
+        state === States.runLeft
     );
 }
 
@@ -269,21 +306,19 @@ export class WalkRightState implements IState {
     pet: IPetType;
     spriteLabel = 'walk';
     horizontalDirection = HorizontalDirection.right;
-    leftBoundary: number;
     speedMultiplier = 1;
     idleCounter: number;
     holdTime = 60;
 
     constructor(pet: IPetType) {
-        this.leftBoundary = Math.floor(window.innerWidth * 0.95);
         this.pet = pet;
         this.idleCounter = 0;
     }
 
     nextFrame(): FrameResult {
         this.idleCounter++;
+        const maxRight = this.pet.surface.right - this.pet.width;
         const newLeft = this.pet.left + this.pet.speed * this.speedMultiplier;
-        const maxRight = this.leftBoundary - this.pet.width;
         this.pet.positionLeft(newLeft > maxRight ? maxRight : newLeft);
         if (this.pet.isMoving && this.pet.left >= maxRight) {
             return FrameResult.stateComplete;
@@ -310,9 +345,10 @@ export class WalkLeftState implements IState {
 
     nextFrame(): FrameResult {
         this.idleCounter++;
+        const minLeft = this.pet.surface.left;
         const newLeft = this.pet.left - this.pet.speed * this.speedMultiplier;
-        this.pet.positionLeft(newLeft < 0 ? 0 : newLeft);
-        if (this.pet.isMoving && this.pet.left <= 0) {
+        this.pet.positionLeft(newLeft < minLeft ? minLeft : newLeft);
+        if (this.pet.isMoving && this.pet.left <= minLeft) {
             return FrameResult.stateComplete;
         } else if (!this.pet.isMoving && this.idleCounter > this.holdTime) {
             return FrameResult.stateComplete;
@@ -376,6 +412,52 @@ export class ChaseState implements IState {
             this.ballState.paused = true;
             return FrameResult.stateComplete;
         }
+        return FrameResult.stateContinue;
+    }
+}
+
+const CURSOR_BESIDE_PX = 15;
+
+export class ChaseCursorState implements IState {
+    label = States.chaseCursor;
+    spriteLabel = 'run';
+    horizontalDirection = HorizontalDirection.left;
+    pet: IPetType;
+    private lastTargetX: number | undefined;
+
+    constructor(pet: IPetType) {
+        this.pet = pet;
+    }
+
+    nextFrame(): FrameResult {
+        const targetX = getPointerClientX();
+        if (targetX === undefined) {
+            return FrameResult.stateCancel;
+        }
+        this.horizontalDirection =
+            this.pet.left > targetX
+                ? HorizontalDirection.left
+                : HorizontalDirection.right;
+        const xUnchanged = this.lastTargetX === targetX;
+        this.lastTargetX = targetX;
+        const minLeft = this.pet.surface.left;
+        const maxLeft = Math.max(
+            minLeft,
+            this.pet.surface.right - this.pet.width,
+        );
+        const stepped =
+            this.pet.left > targetX
+                ? this.pet.left - this.pet.speed
+                : this.pet.left + this.pet.speed;
+        const nextLeft = Math.min(Math.max(stepped, minLeft), maxLeft);
+        const beside = Math.abs(this.pet.left - targetX) <= CURSOR_BESIDE_PX;
+        const blocked = nextLeft === this.pet.left;
+        if (xUnchanged && (beside || blocked)) {
+            this.spriteLabel = this.pet.hasLie ? 'lie' : 'idle';
+            return FrameResult.stateContinue;
+        }
+        this.spriteLabel = 'run';
+        this.pet.positionLeft(nextLeft);
         return FrameResult.stateContinue;
     }
 }

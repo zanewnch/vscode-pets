@@ -112,6 +112,7 @@ mockPanelWindow();
 
 import * as panel from '../../panel/main';
 import { Cat } from '../../panel/pets/cat';
+import { Chicken } from '../../panel/pets/chicken';
 
 suite('Pets Test Suite', () => {
     void vscode.window.showInformationMessage('Start all tests.');
@@ -794,6 +795,375 @@ suite('Exclusive Pets (Zane & Luna) Test Suite', () => {
         pudding.pet.nextFrame();
         assert.ok(pudding.image.src.endsWith('yellow_swipe_8fps.gif'));
         assert.strictEqual(pudding.speech.textContent, '🍮❤️');
+    });
+
+    test('Double-tap waves in place during floor wandering, then resumes that action', () => {
+        const dogs: [
+            PetType.blackDog | PetType.puddingDog,
+            PetColor,
+            string,
+            string,
+            string,
+        ][] = [
+            [
+                PetType.blackDog,
+                PetColor.black,
+                'black',
+                '❤️',
+                'Woof! Exclusive companion for Zane and Luna! 🐾',
+            ],
+            [
+                PetType.puddingDog,
+                PetColor.yellow,
+                'yellow',
+                '🍮❤️',
+                'Purin~ Exclusive companion for Zane and Luna! 🍮',
+            ],
+        ];
+        const floorStates = [
+            States.sitIdle,
+            States.lie,
+            States.walkRight,
+            States.walkLeft,
+            States.runRight,
+            States.runLeft,
+        ];
+        for (const [petType, color, spriteColor, heart, hello] of dogs) {
+            for (const state of floorStates) {
+                const { pet, image, speech } = createExclusivePet(
+                    petType,
+                    color,
+                    'Tester',
+                );
+                assert.ok(pet instanceof BlackDog || pet instanceof PuddingDog);
+                pet.recoverState({ currentStateEnum: state });
+                const floorAction = pet.currentState;
+                const left = pet.left;
+                const bottom = pet.bottom;
+                speech.textContent = 'kept';
+                assert.strictEqual(pet.hello, hello);
+                assert.strictEqual(pet.waveInPlace(), true);
+                assert.strictEqual(pet.waveInPlace(), true);
+                assert.strictEqual(pet.currentStateEnum, States.swipe);
+                assert.strictEqual(pet.getState().currentStateEnum, state);
+                assert.strictEqual(speech.textContent, 'kept');
+                assert.strictEqual(speech.style.display, 'none');
+
+                let resumed = false;
+                for (let frame = 0; frame < 30 && !resumed; frame++) {
+                    pet.nextFrame();
+                    assert.strictEqual(pet.left, left);
+                    assert.strictEqual(pet.bottom, bottom);
+                    if (frame === 0) {
+                        assert.ok(
+                            image.src.endsWith(`${spriteColor}_swipe_8fps.gif`),
+                        );
+                    }
+                    resumed = pet.currentStateEnum !== States.swipe;
+                }
+                assert.strictEqual(pet.currentStateEnum, state);
+                assert.strictEqual(pet.currentState, floorAction);
+                assert.strictEqual(pet.hello, hello);
+                assert.strictEqual(speech.textContent, 'kept');
+                assert.strictEqual(speech.style.display, 'none');
+
+                pet.nextFrame();
+                if (state === States.walkRight || state === States.runRight) {
+                    assert.ok(pet.left > left);
+                } else if (
+                    state === States.walkLeft ||
+                    state === States.runLeft
+                ) {
+                    assert.ok(pet.left < left);
+                } else {
+                    assert.strictEqual(pet.left, left);
+                }
+
+                pet.swipe();
+                assert.strictEqual(speech.textContent, heart);
+                assert.strictEqual(speech.style.display, 'block');
+                const hovered = pet.currentState;
+                const leftDuringHover = pet.left;
+                const bottomDuringHover = pet.bottom;
+                assert.strictEqual(pet.waveInPlace(), true);
+                assert.notStrictEqual(pet.currentState, hovered);
+                assert.strictEqual(pet.currentStateEnum, States.swipe);
+                assert.strictEqual(pet.getState().currentStateEnum, state);
+                assert.strictEqual(speech.textContent, heart);
+                let hoverResumed = false;
+                for (let frame = 0; frame < 30 && !hoverResumed; frame++) {
+                    pet.nextFrame();
+                    assert.strictEqual(pet.left, leftDuringHover);
+                    assert.strictEqual(pet.bottom, bottomDuringHover);
+                    hoverResumed = pet.currentStateEnum !== States.swipe;
+                }
+                assert.strictEqual(pet.currentState, floorAction);
+                assert.strictEqual(speech.textContent, heart);
+            }
+        }
+    });
+
+    test('Double-tap does not interrupt ball chase, friend chase, or a scripted sequence', () => {
+        const { pet, image, speech } = createExclusivePet(
+            PetType.blackDog,
+            PetColor.black,
+            'Zane',
+        );
+        assert.ok(pet instanceof BlackDog);
+        const canvas = document.createElement('canvas');
+        canvas.height = 100;
+        canvas.style.display = 'block';
+        pet.recoverState({ currentStateEnum: States.walkRight });
+        const floorAction = pet.currentState;
+        speech.textContent = 'kept';
+        assert.strictEqual(pet.waveInPlace(), true);
+
+        const ball = new BallState(pet.left - 5, canvas.height - 10, 0, 0);
+        pet.chase(ball, canvas);
+        assert.strictEqual(pet.currentStateEnum, States.chase);
+        assert.strictEqual(pet.waveInPlace(), false);
+        assert.strictEqual(speech.textContent, 'kept');
+        pet.nextFrame();
+        assert.strictEqual(ball.paused, true);
+        assert.strictEqual(pet.currentStateEnum, States.idleWithBall);
+        pet.nextFrame();
+        assert.ok(image.src.endsWith('black_with_ball_8fps.gif'));
+        assert.strictEqual(pet.waveInPlace(), false);
+        assert.strictEqual(pet.currentStateEnum, States.idleWithBall);
+        for (let frame = 0; frame < 40; frame++) {
+            pet.nextFrame();
+        }
+        assert.notStrictEqual(pet.currentState, floorAction);
+        assert.notStrictEqual(pet.currentStateEnum, States.swipe);
+
+        const chasing = createExclusivePet(
+            PetType.blackDog,
+            PetColor.black,
+            'Mochi',
+        );
+        assert.ok(chasing.pet instanceof BlackDog);
+        chasing.pet.recoverState({ currentStateEnum: States.walkRight });
+        const chaseCanvas = document.createElement('canvas');
+        chaseCanvas.height = 400;
+        chasing.pet.chase(new BallState(800, 10, 0, 0), chaseCanvas);
+        chasing.pet.swipe();
+        assert.strictEqual(chasing.pet.currentStateEnum, States.swipe);
+        assert.strictEqual(chasing.speech.textContent, '❤️');
+        assert.strictEqual(chasing.pet.waveInPlace(), false);
+        assert.strictEqual(chasing.speech.textContent, '❤️');
+        assert.strictEqual(
+            chasing.pet.getState().currentStateEnum,
+            States.chase,
+        );
+
+        const chaser = createExclusivePet(
+            PetType.puddingDog,
+            PetColor.yellow,
+            'Luna',
+        );
+        const friend = createExclusivePet(
+            PetType.blackDog,
+            PetColor.black,
+            'Kuro',
+        );
+        assert.ok(chaser.pet instanceof PuddingDog);
+        assert.ok(friend.pet instanceof BlackDog);
+        chaser.pet.recoverState({ currentStateEnum: States.walkLeft });
+        friend.pet.recoverState({ currentStateEnum: States.runRight });
+        assert.ok(chaser.pet.makeFriendsWith(friend.pet));
+        chaser.speech.textContent = 'kept';
+        assert.strictEqual(chaser.pet.waveInPlace(), false);
+        assert.strictEqual(chaser.pet.currentStateEnum, States.walkLeft);
+        chaser.pet.nextFrame();
+        assert.strictEqual(chaser.pet.currentStateEnum, States.chaseFriend);
+        assert.strictEqual(chaser.pet.waveInPlace(), false);
+        assert.strictEqual(chaser.speech.textContent, 'kept');
+
+        const waver = createExclusivePet(
+            PetType.blackDog,
+            PetColor.black,
+            'Shadow',
+        );
+        assert.ok(waver.pet instanceof BlackDog);
+        waver.pet.recoverState({ currentStateEnum: States.walkRight });
+        const wavedAction = waver.pet.currentState;
+        assert.strictEqual(waver.pet.waveInPlace(), true);
+        friend.pet.recoverState({ currentStateEnum: States.runRight });
+        assert.ok(waver.pet.makeFriendsWith(friend.pet));
+        waver.pet.nextFrame();
+        assert.strictEqual(waver.pet.currentStateEnum, States.chaseFriend);
+        friend.pet.recoverState({ currentStateEnum: States.sitIdle });
+        waver.pet.nextFrame();
+        assert.notStrictEqual(waver.pet.currentStateEnum, States.chaseFriend);
+        assert.notStrictEqual(waver.pet.currentStateEnum, States.swipe);
+        for (let frame = 0; frame < 200; frame++) {
+            waver.pet.nextFrame();
+            assert.notStrictEqual(waver.pet.currentState, wavedAction);
+            assert.notStrictEqual(waver.pet.currentStateEnum, States.swipe);
+        }
+
+        const chickenImage = document.createElement('img');
+        chickenImage.width = 30;
+        const chicken = pets.createPet(
+            PetType.chicken,
+            chickenImage,
+            document.createElement('div'),
+            document.createElement('div'),
+            PetSize.small,
+            100,
+            0,
+            'pet',
+            0,
+            'Hen',
+        );
+        assert.ok(chicken instanceof Chicken);
+        chicken.recoverState({ currentStateEnum: States.swipe });
+        assert.strictEqual(chicken.waveInPlace(), false);
+        for (let frame = 0; frame < 20; frame++) {
+            chicken.nextFrame();
+        }
+        assert.strictEqual(chicken.currentStateEnum, States.sitIdle);
+
+        const catImage = document.createElement('img');
+        catImage.width = 30;
+        const cat = pets.createPet(
+            PetType.cat,
+            catImage,
+            document.createElement('div'),
+            document.createElement('div'),
+            PetSize.small,
+            100,
+            0,
+            'pet',
+            0,
+            'Cat',
+        );
+        assert.ok(cat instanceof Cat);
+        cat.recoverState({ currentStateEnum: States.walkRight });
+        assert.strictEqual(cat.waveInPlace(), false);
+        assert.strictEqual(cat.currentStateEnum, States.walkRight);
+    });
+
+    test('Panel double-tap waves the dogs without a bubble and leaves hover and throws alone', () => {
+        const dogs: [
+            PetType.blackDog | PetType.puddingDog,
+            PetColor,
+            string,
+        ][] = [
+            [PetType.blackDog, PetColor.black, '❤️'],
+            [PetType.puddingDog, PetColor.yellow, '🍮❤️'],
+        ];
+        for (const [petType, color, heart] of dogs) {
+            const mockState = new MockState();
+            panel.allPets.reset();
+            mockState.reset();
+            panel.petPanelApp(
+                'https://test.com',
+                Theme.none,
+                ColorThemeKind.dark,
+                color,
+                PetSize.small,
+                petType,
+                true,
+                true,
+                mockState,
+            );
+            const element = panel.allPets.pets[0];
+            assert.ok(
+                element.pet instanceof BlackDog ||
+                    element.pet instanceof PuddingDog,
+            );
+            const hello = element.pet.hello;
+            const left = element.pet.left;
+            const speechBefore = element.speech.textContent;
+            assert.notStrictEqual(speechBefore, heart);
+            assert.strictEqual(element.speech.style.display, 'none');
+
+            element.collision.dispatchEvent(
+                new window.MouseEvent('mousedown', {
+                    bubbles: true,
+                    clientX: 8,
+                    clientY: 8,
+                }),
+            );
+            assert.strictEqual(element.pet.currentStateEnum, States.sitIdle);
+
+            element.collision.dispatchEvent(
+                new window.MouseEvent('dblclick', { bubbles: true }),
+            );
+            assert.strictEqual(element.pet.currentStateEnum, States.swipe);
+            assert.strictEqual(element.speech.textContent, speechBefore);
+            assert.strictEqual(element.speech.style.display, 'none');
+            let resumed = false;
+            for (let frame = 0; frame < 30 && !resumed; frame++) {
+                element.pet.nextFrame();
+                assert.strictEqual(element.pet.left, left);
+                if (frame === 0) {
+                    assert.ok(
+                        element.el.src.endsWith(`${color}_swipe_8fps.gif`),
+                    );
+                }
+                resumed = element.pet.currentStateEnum !== States.swipe;
+            }
+            assert.strictEqual(element.pet.currentStateEnum, States.sitIdle);
+            assert.strictEqual(element.pet.hello, hello);
+            assert.strictEqual(element.speech.textContent, speechBefore);
+
+            element.collision.dispatchEvent(
+                new window.MouseEvent('mouseover', { bubbles: true }),
+            );
+            assert.strictEqual(element.speech.textContent, heart);
+            assert.strictEqual(element.speech.style.display, 'block');
+            element.collision.dispatchEvent(
+                new window.MouseEvent('dblclick', { bubbles: true }),
+            );
+            assert.strictEqual(element.pet.currentStateEnum, States.swipe);
+            assert.strictEqual(
+                element.pet.getState().currentStateEnum,
+                States.sitIdle,
+            );
+            assert.strictEqual(element.speech.textContent, heart);
+
+            document.body.dispatchEvent(
+                new window.MouseEvent('mousedown', {
+                    bubbles: true,
+                    clientX: 40,
+                    clientY: 40,
+                }),
+            );
+            assert.strictEqual(element.pet.currentStateEnum, States.chase);
+            assert.strictEqual(element.speech.textContent, heart);
+            element.collision.dispatchEvent(
+                new window.MouseEvent('dblclick', { bubbles: true }),
+            );
+            assert.strictEqual(element.pet.currentStateEnum, States.chase);
+            assert.strictEqual(element.speech.textContent, heart);
+        }
+
+        const mockState = new MockState();
+        panel.allPets.reset();
+        mockState.reset();
+        panel.petPanelApp(
+            'https://test.com',
+            Theme.none,
+            ColorThemeKind.dark,
+            PetColor.brown,
+            PetSize.small,
+            PetType.cat,
+            true,
+            true,
+            mockState,
+        );
+        const cat = panel.allPets.pets[0];
+        assert.ok(cat.pet instanceof Cat);
+        const catSpeech = cat.speech.textContent;
+        cat.collision.dispatchEvent(
+            new window.MouseEvent('dblclick', { bubbles: true }),
+        );
+        assert.strictEqual(cat.pet.currentStateEnum, States.sitIdle);
+        assert.strictEqual(cat.speech.textContent, catSpeech);
+        assert.strictEqual(cat.speech.style.display, 'none');
+        panel.allPets.reset();
     });
 
     test('Maps ground states to the correct sprites and directions for both exclusive pets', () => {

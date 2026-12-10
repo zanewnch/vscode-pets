@@ -1,8 +1,8 @@
 import { PetColor } from '../../common/types';
-import { BasePetType } from '../basepettype';
 import { resolveState, States } from '../states';
+import { VitalsPet } from '../vitals';
 
-export class PuddingDog extends BasePetType {
+export class PuddingDog extends VitalsPet {
     label = 'pudding-dog';
     static possibleColors = [PetColor.yellow];
     sequence = {
@@ -80,6 +80,10 @@ export class PuddingDog extends BasePetType {
         this.currentStateEnum = States.swipe;
         this.currentState = resolveState(this.currentStateEnum, this);
         this.showSpeechBubble('🍮❤️');
+    }
+
+    waveInPlace(): boolean {
+        return this.waveOnFloor();
     }
 }
 
