@@ -1,3 +1,4 @@
+import type { DeskPose } from '../common/desk';
 import { PetColor, PetType } from '../common/types';
 
 export interface IPetType {
@@ -9,6 +10,16 @@ export interface IPetType {
     hasLie: boolean;
     swipe(): void;
     waveInPlace(): boolean;
+    lookAround(): boolean;
+    beginFloorDrag(): boolean;
+    moveFloorDrag(left: number): void;
+    endFloorDrag(): void;
+    yawnToWake(): boolean;
+    applyDeskSignal(
+        signal: string,
+        text?: string,
+        onChoice?: (choice: string) => void,
+    ): boolean;
     chase(ballState: BallState, canvas: HTMLCanvasElement): void;
     speed: number;
     climbSpeed: number;
@@ -57,6 +68,8 @@ export class PetInstanceState {
     // Leftover lie and walk time are kept apart, so a short lie still adds up.
     lieProgressMs?: number;
     moveProgressMs?: number;
+    // Held desk pose for 小黑狗 and 布丁狗. Absent for every other pet.
+    deskPose?: DeskPose;
 }
 
 export class PetElementState {
@@ -101,6 +114,9 @@ export const enum States {
     standRight = 'stand-right',
     standLeft = 'stand-left',
     writingNotice = 'writing-notice',
+    lookAround = 'look-around',
+    yawn = 'yawn',
+    stepInPlace = 'step-in-place',
 }
 
 export enum FrameResult {
@@ -190,6 +206,12 @@ export function resolveState(state: string, pet: IPetType): IState {
             return new SwipeState(pet);
         case States.writingNotice:
             return new WritingNoticeState(pet);
+        case States.lookAround:
+            return new LookAroundState(pet);
+        case States.yawn:
+            return new YawnState(pet);
+        case States.stepInPlace:
+            return new StepInPlaceState(pet);
         case States.idleWithBall:
             return new IdleWithBallState(pet);
         case States.chaseFriend:
@@ -292,6 +314,50 @@ export class WritingNoticeState extends AbstractStaticState {
     spriteLabel = 'idle';
     horizontalDirection = HorizontalDirection.natural;
     holdTime = WRITING_NOTICE_FRAMES - 1;
+}
+
+/** Idle GIF, turning left and right in place. Uses no extra artwork. */
+export class LookAroundState implements IState {
+    label = States.lookAround;
+    spriteLabel = 'idle';
+    horizontalDirection = HorizontalDirection.left;
+    pet: IPetType;
+    private ticks = 0;
+    holdTime = 24;
+
+    constructor(pet: IPetType) {
+        this.pet = pet;
+    }
+
+    nextFrame(): FrameResult {
+        this.ticks++;
+        if (this.ticks % 6 === 0) {
+            this.horizontalDirection =
+                this.horizontalDirection === HorizontalDirection.left
+                    ? HorizontalDirection.right
+                    : HorizontalDirection.left;
+        }
+        if (this.ticks > this.holdTime) {
+            return FrameResult.stateComplete;
+        }
+        return FrameResult.stateContinue;
+    }
+}
+
+/** The lie GIF is the yawn. It ends by waking, not by going back to sleep. */
+export class YawnState extends AbstractStaticState {
+    label = States.yawn;
+    spriteLabel = 'lie';
+    horizontalDirection = HorizontalDirection.right;
+    holdTime = 18;
+}
+
+/** The walk GIF, without changing position. */
+export class StepInPlaceState extends AbstractStaticState {
+    label = States.stepInPlace;
+    spriteLabel = 'walk';
+    horizontalDirection = HorizontalDirection.natural;
+    holdTime = 40;
 }
 
 export class IdleWithBallState extends AbstractStaticState {

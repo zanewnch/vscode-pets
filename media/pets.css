@@ -200,6 +200,13 @@ img.pet {
 	font-size: 16px;
 }
 
+.bubble .desk-choice {
+	width: auto;
+	display: inline-block;
+	margin: 4px 2px 0;
+	padding: 2px 6px;
+}
+
 .bubble:before,
 .bubble:after {
 	content: ' ';
