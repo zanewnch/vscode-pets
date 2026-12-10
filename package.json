@@ -156,6 +156,31 @@
                 "category": "Pet Coding"
             },
             {
+                "command": "vscode-pets.start-focus",
+                "title": "%vscode-pets.start-focus.title%",
+                "category": "Pet Coding"
+            },
+            {
+                "command": "vscode-pets.cancel-focus",
+                "title": "%vscode-pets.cancel-focus.title%",
+                "category": "Pet Coding"
+            },
+            {
+                "command": "vscode-pets.feed-snack",
+                "title": "%vscode-pets.feed-snack.title%",
+                "category": "Pet Coding"
+            },
+            {
+                "command": "vscode-pets.set-dog-vital",
+                "title": "%vscode-pets.set-dog-vital.title%",
+                "category": "Pet Coding"
+            },
+            {
+                "command": "vscode-pets.toggle-follow-queue",
+                "title": "%vscode-pets.toggle-follow-queue.title%",
+                "category": "Pet Coding"
+            },
+            {
                 "command": "vscode-pets.change-theme",
                 "title": "%vscode-pets.change-theme.title%",
                 "category": "Pet Coding",
@@ -388,6 +413,33 @@
                         "type": "boolean",
                         "default": false,
                         "description": "%vscode-pets.disableEffects.description%"
+                    },
+                    "vscode-pets.followQueue": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "%vscode-pets.followQueue.description%"
+                    },
+                    "vscode-pets.soundEnabled": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "%vscode-pets.soundEnabled.description%"
+                    },
+                    "vscode-pets.soundVolume": {
+                        "type": "number",
+                        "default": 50,
+                        "minimum": 0,
+                        "maximum": 100,
+                        "description": "%vscode-pets.soundVolume.description%"
+                    },
+                    "vscode-pets.soundFeed": {
+                        "type": "string",
+                        "default": "",
+                        "description": "%vscode-pets.soundFeed.description%"
+                    },
+                    "vscode-pets.soundFocus": {
+                        "type": "string",
+                        "default": "",
+                        "description": "%vscode-pets.soundFocus.description%"
                     }
                 }
             }

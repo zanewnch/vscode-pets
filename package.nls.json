@@ -9,6 +9,11 @@
     "vscode-pets.delete-pet.title": "Delete pet",
     "vscode-pets.remove-all-pets.title": "Remove all pets",
     "vscode-pets.roll-call.title": "Roll call",
+    "vscode-pets.start-focus.title": "Start focus",
+    "vscode-pets.cancel-focus.title": "Cancel focus",
+    "vscode-pets.feed-snack.title": "Feed snack",
+    "vscode-pets.set-dog-vital.title": "Set 飽食 or 好感",
+    "vscode-pets.toggle-follow-queue.title": "Toggle pet line",
     "vscode-pets.change-theme.title": "Change theme",
 
     "vscode-pets.petColor.description": "Color of the pet",
@@ -18,6 +23,11 @@
     "vscode-pets.theme.description": "Theme",
     "vscode-pets.throwBallWithMouse.description": "Throw ball with mouse",
     "vscode-pets.disableEffects.description": "Disable effects",
+    "vscode-pets.followQueue.description": "Line other pets up behind the first pet",
+    "vscode-pets.soundEnabled.description": "Play your own short sounds. Off by default.",
+    "vscode-pets.soundVolume.description": "Sound volume from 0 to 100",
+    "vscode-pets.soundFeed.description": "Path to a short sound file played when a snack is fed",
+    "vscode-pets.soundFocus.description": "Path to a short sound file played when focus finishes",
 
     "vscode-pets.petColor.black" : "Black",
     "vscode-pets.petColor.lightbrown" : "Light Brown",
