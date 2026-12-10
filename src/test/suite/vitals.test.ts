@@ -205,7 +205,7 @@ suite('Dog vitals', () => {
                 type: PetType.blackDog,
                 pet: black.pet,
             }),
-            `🐶 Zane (black black-dog): ${BLACK_HELLO} 飽食 50 精力 50 好感 50`,
+            `🐶 Zane (black black-dog): ${BLACK_HELLO} 飽食 50 精力 50 好感 50 口渴 50 健康 100 金錢 0 等級 1`,
         );
         assert.strictEqual(
             formatRollCall({
@@ -213,7 +213,7 @@ suite('Dog vitals', () => {
                 type: PetType.puddingDog,
                 pet: pudding.pet,
             }),
-            `🍮 Luna (yellow pudding-dog): ${PUDDING_HELLO} 飽食 50 精力 50 好感 50`,
+            `🍮 Luna (yellow pudding-dog): ${PUDDING_HELLO} 飽食 50 精力 50 好感 50 口渴 50 健康 100 金錢 0 等級 1`,
         );
 
         const now = Date.now();
@@ -234,7 +234,7 @@ suite('Dog vitals', () => {
                 type: PetType.blackDog,
                 pet: black.pet,
             }),
-            `🐶 Zane (black black-dog): ${BLACK_HELLO} 飽食 40 精力 60 好感 80`,
+            `🐶 Zane (black black-dog): ${BLACK_HELLO} 飽食 40 精力 60 好感 80 口渴 50 健康 100 金錢 0 等級 1`,
         );
 
         const restored = createPet(PetType.puddingDog, PetColor.yellow, 'Luna');
@@ -298,7 +298,7 @@ suite('Dog vitals', () => {
         assert.strictEqual(black.pet.hello, BLACK_HELLO);
         assert.strictEqual(
             line,
-            `🐶 Zane (black black-dog): ${BLACK_HELLO} 飽食 47 精力 50 好感 50`,
+            `🐶 Zane (black black-dog): ${BLACK_HELLO} 飽食 47 精力 50 好感 50 口渴 53 健康 100 金錢 0 等級 1`,
         );
         assert.strictEqual(
             rollCallLine(view, storedAt + 3 * SATIETY_MS_PER_POINT),

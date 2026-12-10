@@ -198,6 +198,7 @@ export abstract class BasePetType implements IPetType {
         return {
             currentStateEnum:
                 this.holdStateEnum ?? wandered ?? this.currentStateEnum,
+            ...(this._onLedge ? { onLedge: true } : {}),
         };
     }
 
@@ -245,7 +246,37 @@ export abstract class BasePetType implements IPetType {
         this._friend = friend;
     }
 
+    occupyLedge(): void {
+        this._onLedge = true;
+        this.positionBottom(LEDGE.bottom);
+        const maxLeft = Math.max(LEDGE.left, LEDGE.right - this.width);
+        if (this._left < LEDGE.left) {
+            this.positionLeft(LEDGE.left);
+        } else if (this._left > maxLeft) {
+            this.positionLeft(maxLeft);
+        }
+    }
+
+    leaveLedge(): void {
+        this._onLedge = false;
+    }
+
+    get isOnLedge(): boolean {
+        return this._onLedge;
+    }
+
+    protected renderFrame(): void {
+        this.faceCurrentFrame();
+        this.setAnimation(this.currentState.spriteLabel);
+    }
+
+    protected stepHeldFrame(): FrameResult {
+        this.renderFrame();
+        return this.currentState.nextFrame();
+    }
+
     recoverState(state: PetInstanceState) {
+        this._onLedge = state.onLedge === true;
         // Pet may not have the recovered state in its sequence, leading to an invalid state
         const recoveredStateEnum =
             state.currentStateEnum ?? this.sequence.startingState;
@@ -283,6 +314,15 @@ export abstract class BasePetType implements IPetType {
 
     showSpeechBubble(message: string, duration: number = 3000) {
         this.speech.innerHTML = message;
+        this.speech.style.display = 'block';
+        setTimeout(() => {
+            this.hideSpeechBubble();
+        }, duration);
+    }
+
+    /** User-written lines are text, not HTML. */
+    showSpeechText(message: string, duration: number = 3000) {
+        this.speech.textContent = message;
         this.speech.style.display = 'block';
         setTimeout(() => {
             this.hideSpeechBubble();

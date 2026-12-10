@@ -1,4 +1,5 @@
 import { PetColor, PetType } from '../common/types';
+import { LEDGE } from './ledge';
 
 export interface IPetType {
     nextFrame(): void;
@@ -30,6 +31,9 @@ export interface IPetType {
     floor: number;
     surface: { left: number; right: number; bottom: number };
     considerLedge(allowInitialPlacement: boolean): void;
+    occupyLedge(): void;
+    leaveLedge(): void;
+    isOnLedge: boolean;
 
     // Friends API
     name: string;
@@ -55,6 +59,18 @@ export class PetInstanceState {
     // Leftover lie and walk time are kept apart, so a short lie still adds up.
     lieProgressMs?: number;
     moveProgressMs?: number;
+    // 口渴, 健康, 金錢, and 等級. 金錢 and 等級 are not capped at 100.
+    thirst?: number;
+    health?: number;
+    money?: number;
+    level?: number;
+    xp?: number;
+    thirstProgressMs?: number;
+    healthProgressMs?: number;
+    workProgressMs?: number;
+    onLedge?: boolean;
+    workUntil?: number;
+    workDurationMs?: number;
 }
 
 export class PetElementState {
@@ -510,4 +526,94 @@ export class StandLeftState extends AbstractStaticState {
     spriteLabel = 'stand';
     horizontalDirection = HorizontalDirection.left;
     holdTime = 60;
+}
+
+/** Holds an existing ground sprite. Used for work, illness, and being carried. */
+export class StillSpriteState implements IState {
+    horizontalDirection = HorizontalDirection.right;
+    pet: IPetType;
+
+    constructor(
+        pet: IPetType,
+        public label: States,
+        public spriteLabel: string,
+    ) {
+        this.pet = pet;
+    }
+
+    nextFrame(): FrameResult {
+        return FrameResult.stateContinue;
+    }
+}
+
+/**
+ * Walk upward onto the data ledge. The sprite is the pet's own walk GIF.
+ * Pets without a wall-climb GIF, including 小黑狗 and 布丁狗, stay on that GIF.
+ */
+export class ClimbToLedgeState implements IState {
+    label = States.walkRight;
+    spriteLabel = 'walk';
+    horizontalDirection = HorizontalDirection.right;
+    pet: IPetType;
+
+    constructor(pet: IPetType) {
+        this.pet = pet;
+    }
+
+    nextFrame(): FrameResult {
+        const maxLeft = Math.max(LEDGE.left, LEDGE.right - this.pet.width);
+        if (this.pet.left < LEDGE.left) {
+            this.horizontalDirection = HorizontalDirection.right;
+            this.pet.positionLeft(
+                Math.min(LEDGE.left, this.pet.left + this.pet.speed),
+            );
+        } else if (this.pet.left > maxLeft) {
+            this.horizontalDirection = HorizontalDirection.left;
+            this.pet.positionLeft(
+                Math.max(maxLeft, this.pet.left - this.pet.speed),
+            );
+        }
+        if (this.pet.bottom < LEDGE.bottom) {
+            this.pet.positionBottom(
+                Math.min(LEDGE.bottom, this.pet.bottom + this.pet.climbSpeed),
+            );
+        }
+        const onX = this.pet.left >= LEDGE.left && this.pet.left <= maxLeft;
+        if (onX && this.pet.bottom >= LEDGE.bottom) {
+            this.pet.occupyLedge();
+            return FrameResult.stateComplete;
+        }
+        return FrameResult.stateContinue;
+    }
+}
+
+/** Drop onto the ledge or the floor while showing the idle GIF. */
+export class SettleFallState implements IState {
+    label = States.sitIdle;
+    spriteLabel = 'idle';
+    horizontalDirection = HorizontalDirection.right;
+    pet: IPetType;
+
+    constructor(
+        pet: IPetType,
+        private readonly targetBottom: number,
+        private readonly ledge: boolean,
+    ) {
+        this.pet = pet;
+    }
+
+    nextFrame(): FrameResult {
+        const next = this.pet.bottom - this.pet.fallSpeed;
+        if (next <= this.targetBottom) {
+            this.pet.positionBottom(this.targetBottom);
+            if (this.ledge) {
+                this.pet.occupyLedge();
+            } else {
+                this.pet.leaveLedge();
+            }
+            return FrameResult.stateComplete;
+        }
+        this.pet.positionBottom(next);
+        return FrameResult.stateContinue;
+    }
 }

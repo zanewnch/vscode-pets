@@ -156,6 +156,26 @@
                 "category": "Pet Coding"
             },
             {
+                "command": "vscode-pets.feed",
+                "title": "%vscode-pets.feed.title%",
+                "category": "Pet Coding"
+            },
+            {
+                "command": "vscode-pets.work",
+                "title": "%vscode-pets.work.title%",
+                "category": "Pet Coding"
+            },
+            {
+                "command": "vscode-pets.climb",
+                "title": "%vscode-pets.climb.title%",
+                "category": "Pet Coding"
+            },
+            {
+                "command": "vscode-pets.load-content",
+                "title": "%vscode-pets.load-content.title%",
+                "category": "Pet Coding"
+            },
+            {
                 "command": "vscode-pets.change-theme",
                 "title": "%vscode-pets.change-theme.title%",
                 "category": "Pet Coding",
@@ -388,6 +408,11 @@
                         "type": "boolean",
                         "default": false,
                         "description": "%vscode-pets.disableEffects.description%"
+                    },
+                    "vscode-pets.contentFolder": {
+                        "type": "string",
+                        "default": "",
+                        "description": "%vscode-pets.contentFolder.description%"
                     }
                 }
             }
