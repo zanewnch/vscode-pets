@@ -53,6 +53,15 @@ function handleMouseOver(e: MouseEvent) {
     });
 }
 
+function handleDoubleClick(e: MouseEvent) {
+    var el = e.currentTarget as HTMLDivElement;
+    allPets.pets.forEach((element) => {
+        if (element.collision === el) {
+            element.pet.waveInPlace();
+        }
+    });
+}
+
 function startAnimations(
     collision: HTMLDivElement,
     pet: IPetType,
@@ -63,6 +72,7 @@ function startAnimations(
     }
 
     collision.addEventListener('mouseover', handleMouseOver);
+    collision.addEventListener('dblclick', handleDoubleClick);
 }
 
 function addPetToPanel(

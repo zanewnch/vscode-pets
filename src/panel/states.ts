@@ -8,6 +8,7 @@ export interface IPetType {
     canChase: boolean;
     hasLie: boolean;
     swipe(): void;
+    waveInPlace(): boolean;
     chase(ballState: BallState, canvas: HTMLCanvasElement): void;
     speed: number;
     climbSpeed: number;
@@ -141,6 +142,19 @@ export function isStateAboveGround(state: States): boolean {
         state === States.jumpDownLeft ||
         state === States.land ||
         state === States.wallHangLeft
+    );
+}
+
+/// Floor wandering is the random sit, lie, walk, and run loop.
+/// Ball chase, friend chase, holding the ball, and scripted sequences are not.
+export function isFloorWanderState(state: States): boolean {
+    return (
+        state === States.sitIdle ||
+        state === States.lie ||
+        state === States.walkRight ||
+        state === States.walkLeft ||
+        state === States.runRight ||
+        state === States.runLeft
     );
 }
 

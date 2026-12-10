@@ -78,6 +78,10 @@ export class PuddingDog extends VitalsPet {
         this.currentState = resolveState(this.currentStateEnum, this);
         this.showSpeechBubble('🍮❤️');
     }
+
+    waveInPlace(): boolean {
+        return this.waveOnFloor();
+    }
 }
 
 export const PUDDING_DOG_NAMES: ReadonlyArray<string> = [

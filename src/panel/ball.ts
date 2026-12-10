@@ -55,6 +55,11 @@ export function dynamicThrowOn(pets: PetElement[]) {
     let endMouseY: number;
     console.log('Enabling dynamic throw');
     window.onmousedown = (e) => {
+        // A press on the pet is a pet gesture. It must not start a ball chase.
+        const target = e.target as { classList?: DOMTokenList } | null;
+        if (target?.classList?.contains('collision')) {
+            return;
+        }
         if (ballState) {
             ballState.paused = true;
         }
