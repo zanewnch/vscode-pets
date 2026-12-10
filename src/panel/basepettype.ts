@@ -169,6 +169,15 @@ export abstract class BasePetType implements IPetType {
         return floorSurface(this._floor);
     }
 
+    savedPosition(): { left: number; bottom: number } {
+        // Chase is not stored. Persist the floor or ledge the pet returns to,
+        // so a reload does not treat the in-air sprite as its home surface.
+        if (this.currentStateEnum !== States.chaseCursor) {
+            return { left: this._left, bottom: this._bottom };
+        }
+        return this.surfaceAnchor();
+    }
+
     considerLedge(allowInitialPlacement: boolean): void {
         if (!mayStandOnLedge(this.label)) {
             return;
@@ -488,13 +497,20 @@ export abstract class BasePetType implements IPetType {
         this.currentState = resolveState(this.currentStateEnum, this);
     }
 
-    private landOnSurface() {
+    private surfaceAnchor(): { left: number; bottom: number } {
         const surface = this.surface;
-        this.positionBottom(surface.bottom);
         const maxLeft = Math.max(surface.left, surface.right - this.width);
-        const left = Math.min(Math.max(this.left, surface.left), maxLeft);
-        if (left !== this.left) {
-            this.positionLeft(left);
+        return {
+            left: Math.min(Math.max(this._left, surface.left), maxLeft),
+            bottom: surface.bottom,
+        };
+    }
+
+    private landOnSurface() {
+        const anchor = this.surfaceAnchor();
+        this.positionBottom(anchor.bottom);
+        if (anchor.left !== this.left) {
+            this.positionLeft(anchor.left);
         }
     }
 

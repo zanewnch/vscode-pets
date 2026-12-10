@@ -165,6 +165,8 @@ suite('Cursor chase oneko motions', () => {
         pet.positionBottom(120);
         pointAt(200, 120);
         pet.nextFrame();
+        assert.strictEqual(pet.currentState.spriteLabel, 'run');
+        pet.nextFrame();
         assert.strictEqual(pet.currentState.spriteLabel, 'lie');
         pet.nextFrame();
         assert.ok(image.src.endsWith('black_lie_8fps.gif'));
@@ -198,6 +200,8 @@ suite('Cursor chase oneko motions', () => {
         black.pet.positionLeft(0);
         black.pet.positionBottom(80);
         pointAt(0, 80);
+        black.pet.nextFrame();
+        assert.strictEqual(black.pet.currentState.spriteLabel, 'run');
         for (let frame = 0; frame < CURSOR_LIE_FRAMES - 1; frame++) {
             black.pet.nextFrame();
             assert.strictEqual(black.pet.currentState.spriteLabel, 'lie');
@@ -223,6 +227,7 @@ suite('Cursor chase oneko motions', () => {
         pudding.pet.positionLeft(220);
         pudding.pet.positionBottom(80);
         pointAt(220, 80);
+        pudding.pet.nextFrame();
         for (let frame = 0; frame < CURSOR_LIE_FRAMES; frame++) {
             pudding.pet.nextFrame();
         }
@@ -248,6 +253,8 @@ suite('Cursor chase oneko motions', () => {
         pet.positionBottom(40);
         pointAt(180, 40);
         pet.nextFrame();
+        assert.strictEqual(pet.currentState.spriteLabel, 'run');
+        pet.nextFrame();
         assert.strictEqual(pet.currentState.spriteLabel, 'idle');
         pet.nextFrame();
         assert.ok(image.src.endsWith('white_idle_8fps.gif'));
@@ -267,6 +274,7 @@ suite('Cursor chase oneko motions', () => {
         }
         assert.ok(pet.bottom > 40);
         assert.strictEqual(pet.currentStateEnum, States.chaseCursor);
+        assert.strictEqual(pet.savedPosition().bottom, pet.floor);
 
         const canvas = document.createElement('canvas');
         canvas.height = 400;
@@ -305,6 +313,19 @@ suite('Cursor chase oneko motions', () => {
         assert.notStrictEqual(leader.pet.currentStateEnum, States.chaseFriend);
     });
 
+    test('Keeps running while the pointer is still moving', () => {
+        const { pet } = createPet(PetType.blackDog, PetColor.black, 'Kuro');
+        pet.positionLeft(200);
+        pet.positionBottom(120);
+        for (let frame = 0; frame < 12; frame++) {
+            pointAt(200 + frame * 3, 120);
+            pet.nextFrame();
+            assert.strictEqual(pet.currentState.spriteLabel, 'run');
+        }
+        pet.nextFrame();
+        assert.strictEqual(pet.currentState.spriteLabel, 'lie');
+    });
+
     test('A cat that left the ledge while chasing comes back to that ledge', () => {
         const { pet } = createPet(PetType.cat, PetColor.black, 'Neko');
         pet.positionLeft(LEDGE.left + 10);
@@ -322,5 +343,27 @@ suite('Cursor chase oneko motions', () => {
         assert.strictEqual(pet.bottom, LEDGE.bottom);
         assert.ok(pet.left >= LEDGE.left);
         assert.ok(pet.left <= LEDGE.right);
+
+        const chasing = createPet(PetType.cat, PetColor.gray, 'Sill');
+        chasing.pet.positionLeft(LEDGE.left + 10);
+        chasing.pet.positionBottom(LEDGE.bottom);
+        chasing.pet.considerLedge(true);
+        pointAt(chasing.pet.left + 80, chasing.pet.bottom + 80);
+        for (let frame = 0; frame < 30; frame++) {
+            chasing.pet.nextFrame();
+        }
+        assert.ok(chasing.pet.bottom > LEDGE.bottom);
+        const saved = chasing.pet.savedPosition();
+        assert.strictEqual(saved.bottom, LEDGE.bottom);
+        assert.ok(saved.left >= LEDGE.left);
+        assert.ok(saved.left <= LEDGE.right);
+
+        const restored = createPet(PetType.cat, PetColor.gray, 'Restored');
+        restored.pet.positionLeft(saved.left);
+        restored.pet.positionBottom(saved.bottom);
+        restored.pet.considerLedge(false);
+        restored.pet.recoverState(chasing.pet.getState());
+        assert.strictEqual(restored.pet.bottom, LEDGE.bottom);
+        assert.strictEqual(restored.pet.surface.bottom, LEDGE.bottom);
     });
 });
