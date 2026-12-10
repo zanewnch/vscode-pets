@@ -834,7 +834,7 @@ suite('Exclusive Pets (Zane & Luna) Test Suite', () => {
                 speech.textContent = 'kept';
                 assert.strictEqual(pet.hello, hello);
                 assert.strictEqual(pet.waveInPlace(), true);
-                assert.strictEqual(pet.waveInPlace(), false);
+                assert.strictEqual(pet.waveInPlace(), true);
                 assert.strictEqual(pet.currentStateEnum, States.swipe);
                 assert.strictEqual(pet.getState().currentStateEnum, state);
                 assert.strictEqual(speech.textContent, 'kept');
@@ -873,6 +873,23 @@ suite('Exclusive Pets (Zane & Luna) Test Suite', () => {
                 pet.swipe();
                 assert.strictEqual(speech.textContent, heart);
                 assert.strictEqual(speech.style.display, 'block');
+                const hovered = pet.currentState;
+                const leftDuringHover = pet.left;
+                const bottomDuringHover = pet.bottom;
+                assert.strictEqual(pet.waveInPlace(), true);
+                assert.notStrictEqual(pet.currentState, hovered);
+                assert.strictEqual(pet.currentStateEnum, States.swipe);
+                assert.strictEqual(pet.getState().currentStateEnum, state);
+                assert.strictEqual(speech.textContent, heart);
+                let hoverResumed = false;
+                for (let frame = 0; frame < 30 && !hoverResumed; frame++) {
+                    pet.nextFrame();
+                    assert.strictEqual(pet.left, leftDuringHover);
+                    assert.strictEqual(pet.bottom, bottomDuringHover);
+                    hoverResumed = pet.currentStateEnum !== States.swipe;
+                }
+                assert.strictEqual(pet.currentState, floorAction);
+                assert.strictEqual(speech.textContent, heart);
             }
         }
     });
@@ -909,6 +926,26 @@ suite('Exclusive Pets (Zane & Luna) Test Suite', () => {
         }
         assert.notStrictEqual(pet.currentState, floorAction);
         assert.notStrictEqual(pet.currentStateEnum, States.swipe);
+
+        const chasing = createExclusivePet(
+            PetType.blackDog,
+            PetColor.black,
+            'Mochi',
+        );
+        assert.ok(chasing.pet instanceof BlackDog);
+        chasing.pet.recoverState({ currentStateEnum: States.walkRight });
+        const chaseCanvas = document.createElement('canvas');
+        chaseCanvas.height = 400;
+        chasing.pet.chase(new BallState(800, 10, 0, 0), chaseCanvas);
+        chasing.pet.swipe();
+        assert.strictEqual(chasing.pet.currentStateEnum, States.swipe);
+        assert.strictEqual(chasing.speech.textContent, '❤️');
+        assert.strictEqual(chasing.pet.waveInPlace(), false);
+        assert.strictEqual(chasing.speech.textContent, '❤️');
+        assert.strictEqual(
+            chasing.pet.getState().currentStateEnum,
+            States.chase,
+        );
 
         const chaser = createExclusivePet(
             PetType.puddingDog,
@@ -1068,6 +1105,15 @@ suite('Exclusive Pets (Zane & Luna) Test Suite', () => {
             );
             assert.strictEqual(element.speech.textContent, heart);
             assert.strictEqual(element.speech.style.display, 'block');
+            element.collision.dispatchEvent(
+                new window.MouseEvent('dblclick', { bubbles: true }),
+            );
+            assert.strictEqual(element.pet.currentStateEnum, States.swipe);
+            assert.strictEqual(
+                element.pet.getState().currentStateEnum,
+                States.sitIdle,
+            );
+            assert.strictEqual(element.speech.textContent, heart);
 
             document.body.dispatchEvent(
                 new window.MouseEvent('mousedown', {

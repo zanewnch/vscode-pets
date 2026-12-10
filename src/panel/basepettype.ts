@@ -270,18 +270,29 @@ export abstract class BasePetType implements IPetType {
 
     /// Play the existing swipe GIF in place, then resume the same floor action.
     /// Does not open a bubble, and does not start during chase or a script.
+    /// A hover wave already uses that GIF; a double-tap during it replays the
+    /// GIF without replacing the floor action or opening another bubble.
     protected waveOnFloor(): boolean {
-        if (!isFloorWanderState(this.currentStateEnum)) {
-            return false;
-        }
         if (this.hasFriend && this.friend?.isPlaying) {
             return false;
         }
-        this.holdState = this.currentState;
-        this.holdStateEnum = this.currentStateEnum;
-        this.currentStateEnum = States.swipe;
-        this.currentState = resolveState(this.currentStateEnum, this);
-        return true;
+        if (isFloorWanderState(this.currentStateEnum)) {
+            this.holdState = this.currentState;
+            this.holdStateEnum = this.currentStateEnum;
+            this.currentStateEnum = States.swipe;
+            this.currentState = resolveState(this.currentStateEnum, this);
+            return true;
+        }
+        if (
+            this.currentStateEnum === States.swipe &&
+            this.holdState !== undefined &&
+            this.holdStateEnum !== undefined &&
+            isFloorWanderState(this.holdStateEnum)
+        ) {
+            this.currentState = resolveState(States.swipe, this);
+            return true;
+        }
+        return false;
     }
 
     chase(ballState: BallState, canvas: HTMLCanvasElement) {
