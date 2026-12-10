@@ -77,5 +77,9 @@
     "vscode-pets.theme.castle": "城堡",
     "vscode-pets.theme.beach": "海灘",
     "vscode-pets.theme.winter": "冬日",
-    "vscode-pets.theme.autumn": "秋"
+    "vscode-pets.theme.autumn": "秋",
+    "vscode-pets.bongoGamepad.description": "寵物面板的手把動作。面板收不到手把時，這項會顯示為不可用。鍵盤與滑鼠的動作仍可使用。",
+    "vscode-pets.bongoGamepad.on": "開啟",
+    "vscode-pets.bongoGamepad.off": "關閉",
+    "vscode-pets.bongoGamepad.unavailable": "不可用"
 }
