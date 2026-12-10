@@ -487,8 +487,7 @@ export abstract class BasePetType implements IPetType {
         if (!mayStandOnLedge(this.label) || this.bottom <= LEDGE.bottom) {
             return false;
         }
-        const right = this.left + this.bodyWidth;
-        return this.left < LEDGE.right && right > LEDGE.left;
+        return this.left >= LEDGE.left && this.left < LEDGE.right;
     }
 
     private isGroundLocomotion(state: States): boolean {

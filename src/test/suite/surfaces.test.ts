@@ -66,6 +66,8 @@ suite('Next surface, right wall, and ceiling', () => {
     test('picks the highest surface under a climbing pet', () => {
         const onLedge = nextSurfaceUnder('cat', 0, 80, 135, 200);
         assert.strictEqual(onLedge.bottom, LEDGE.bottom);
+        const clingingToWall = nextSurfaceUnder('cat', 0, 0, 55, 200);
+        assert.strictEqual(clingingToWall.bottom, 0);
         const beside = nextSurfaceUnder('cat', 0, 400, 455, 200);
         assert.strictEqual(beside.bottom, 0);
         const alreadyBelow = nextSurfaceUnder('cat', 0, 80, 135, 40);
@@ -91,6 +93,22 @@ suite('Next surface, right wall, and ceiling', () => {
         assert.strictEqual(pet.currentStateEnum, States.land);
         assert.strictEqual(pet.bottom, LEDGE.bottom);
         assert.strictEqual(pet.surface.bottom, LEDGE.bottom);
+    });
+
+    test('a left-wall fall stays on the floor', () => {
+        const { pet } = createPet(PetType.cat, 0, 200, 0);
+        assert.ok(pet.bodyWidth > LEDGE.left);
+        pet.recoverState({ currentStateEnum: States.jumpDownLeft });
+        for (
+            let frame = 0;
+            frame < 80 && pet.currentStateEnum === States.jumpDownLeft;
+            frame++
+        ) {
+            pet.nextFrame();
+        }
+        assert.strictEqual(pet.bottom, pet.floor);
+        assert.strictEqual(pet.left, 0);
+        assert.strictEqual(pet.surface.bottom, pet.floor);
     });
 
     test('a fall beside the ledge reaches the floor', () => {

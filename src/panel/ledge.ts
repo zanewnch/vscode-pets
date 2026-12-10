@@ -29,9 +29,10 @@ export function floorSurface(floor: number): HorizontalSurface {
 }
 
 /**
- * Highest surface strictly below the pet that overlaps [left, right).
- * Pets without climb sprites never receive the ledge. The floor is the
- * fallback when nothing else is underneath.
+ * The sill counts only when the pet's left edge is on it. A sprite that
+ * merely crosses the near edge while clinging to the wall is not over it.
+ * The floor still uses the full sprite span. Pets without climb sprites
+ * never receive the ledge, and the floor is the fallback.
  */
 export function nextSurfaceUnder(
     label: string,
@@ -46,7 +47,10 @@ export function nextSurfaceUnder(
     }
     let landing = floorSurface(floor);
     for (const surface of candidates) {
-        const overlaps = left < surface.right && right > surface.left;
+        const overlaps =
+            surface === LEDGE
+                ? left >= surface.left && left < surface.right
+                : left < surface.right && right > surface.left;
         if (!overlaps || surface.bottom >= currentBottom) {
             continue;
         }
