@@ -377,7 +377,7 @@ export function activate(context: vscode.ExtensionContext) {
         ),
     );
 
-    registerLocalReactions(context, (message) => {
+    onPanelReady = registerLocalReactions(context, (message) => {
         let webview: vscode.Webview | undefined;
         try {
             webview = getWebview();
@@ -409,7 +409,7 @@ export function activate(context: vscode.ExtensionContext) {
         ) {
             void webview.postMessage({ command: message.command });
         }
-    });
+    }).onPanelReady;
 
     context.subscriptions.push(
         vscode.commands.registerCommand('vscode-pets.throw-ball', () => {
@@ -1157,8 +1157,13 @@ class PetWebviewContainer implements IPetPanel {
     }
 }
 
+let onPanelReady: () => void = () => undefined;
+
 function handleWebviewMessage(message: WebviewMessage) {
     switch (message.command) {
+        case 'panel-ready':
+            onPanelReady();
+            return;
         case 'alert':
             void vscode.window.showErrorMessage(message.text);
             return;

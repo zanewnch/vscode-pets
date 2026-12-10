@@ -27,11 +27,16 @@ import {
     reminderMessage,
     shellLooksLikeTest,
     SingleTimer,
-    TaskReactions,
+    RunTracker,
     TREAT_SATIETY,
 } from '../../common/reactions';
 import { BasePetType } from '../../panel/basepettype';
-import { BallState, States, setPointerClientX } from '../../panel/states';
+import {
+    BallState,
+    PetPanelState,
+    States,
+    setPointerClientX,
+} from '../../panel/states';
 import * as pets from '../../panel/pets';
 import { BlackDog } from '../../panel/pets/blackdog';
 import { Cat } from '../../panel/pets/cat';
@@ -98,6 +103,20 @@ class MockState {
     }
     setState() {
         return undefined;
+    }
+    postMessage(message: WebviewMessage) {
+        this.sent.push(message);
+    }
+}
+
+class SavedState {
+    sent: WebviewMessage[] = [];
+    saved: PetPanelState | undefined;
+    getState() {
+        return this.saved;
+    }
+    setState(state: PetPanelState) {
+        this.saved = state;
     }
     postMessage(message: WebviewMessage) {
         this.sent.push(message);
@@ -179,26 +198,39 @@ suite('Local reactions', () => {
     });
 
     test('tasks and shell commands choose a line without returning the command', () => {
-        const tasks = new TaskReactions();
+        const runs = new RunTracker();
+        const first = {};
+        const second = {};
+        const stray = {};
+        assert.strictEqual(runs.begin(first), 'test');
+        assert.strictEqual(runs.begin(second), 'test');
+        runs.noteExit(first, 1);
+        assert.strictEqual(runs.finish(first), undefined);
+        runs.noteExit(second, 0);
+        assert.strictEqual(runs.finish(second), 'fail');
+        runs.noteExit(stray, 0);
+        assert.strictEqual(runs.finish(stray), undefined);
+
+        const flaky = {};
+        runs.begin(flaky);
+        runs.noteExit(flaky, 1);
+        runs.noteExit(flaky, 0);
+        assert.strictEqual(runs.finish(flaky), 'fail');
+
+        const cancelled = {};
+        assert.strictEqual(runs.begin(cancelled), 'test');
+        runs.noteExit(cancelled, undefined);
+        assert.strictEqual(runs.finish(cancelled), 'clear');
+
+        const passed = {};
+        runs.begin(passed);
+        runs.noteExit(passed, 0);
+        assert.strictEqual(runs.finish(passed), 'success');
+        assert.strictEqual(localReactionMessage('clear')?.reaction, 'clear');
+        assert.strictEqual(fixedReactionLine('clear'), undefined);
+
         assert.strictEqual(
-            tasks.onSignal({
-                group: 'test',
-                background: false,
-                phase: 'start',
-            }),
-            'test',
-        );
-        assert.strictEqual(
-            tasks.onSignal({
-                group: 'test',
-                background: false,
-                phase: 'process-end',
-                exitCode: 1,
-            }),
-            'fail',
-        );
-        assert.strictEqual(
-            tasks.onSignal({
+            reactionForTask({
                 group: 'build',
                 background: false,
                 phase: 'process-end',
@@ -207,7 +239,7 @@ suite('Local reactions', () => {
             'success',
         );
         assert.strictEqual(
-            tasks.onSignal({
+            reactionForTask({
                 group: 'build',
                 background: true,
                 phase: 'process-end',
@@ -321,6 +353,14 @@ suite('Dog reactions', () => {
         assert.strictEqual(black.speech.textContent, LINE_SUCCESS);
         assert.strictEqual(asDog(black.pet).vitals.satiety, VITAL_START);
         assert.strictEqual(asDog(black.pet).vitals.affection, VITAL_START);
+
+        assert.strictEqual(black.pet.showLocalReaction('clear'), true);
+        assert.strictEqual(black.speech.textContent, LINE_SUCCESS);
+        assert.strictEqual(black.speech.style.display, 'block');
+        assert.strictEqual(black.pet.showLocalReaction('test'), true);
+        assert.strictEqual(black.pet.showLocalReaction('clear'), true);
+        assert.strictEqual(black.speech.style.display, 'none');
+        assert.strictEqual(cat.pet.showLocalReaction('clear'), false);
     });
 
     test('a reminder shows the typed sentence and nothing else', () => {
@@ -573,6 +613,114 @@ suite('Dog reactions', () => {
                     message.command === 'info' && message.text === '還沒有點心',
             ),
         );
+        assert.ok(
+            state.sent.some((message) => message.command === 'panel-ready'),
+        );
+    });
+
+    test('a reloaded panel is still in focus and can finish it', () => {
+        const state = new SavedState();
+        panel.allPets.reset();
+        panel.petPanelApp(
+            'https://test.com',
+            Theme.none,
+            ColorThemeKind.dark,
+            PetColor.black,
+            PetSize.medium,
+            PetType.blackDog,
+            false,
+            false,
+            state,
+        );
+        window.dispatchEvent(
+            new window.MessageEvent('message', {
+                data: { command: 'focus-start' },
+            }),
+        );
+        assert.strictEqual(state.saved?.focusPose, true);
+        panel.allPets.reset();
+        panel.petPanelApp(
+            'https://test.com',
+            Theme.none,
+            ColorThemeKind.dark,
+            PetColor.black,
+            PetSize.medium,
+            PetType.blackDog,
+            false,
+            false,
+            state,
+        );
+        const dog = panel.allPets.pets.find(
+            (pet) => pet.type === PetType.blackDog,
+        );
+        assert.ok(dog);
+        const dogPet = dog.pet;
+        assert.ok(dogPet instanceof VitalsPet);
+        assert.strictEqual(dogPet.currentStateEnum, States.focus);
+        window.dispatchEvent(
+            new window.MessageEvent('message', {
+                data: { command: 'focus-complete' },
+            }),
+        );
+        assert.strictEqual(dog.speech.textContent, LINE_FOCUS_DONE);
+        assert.strictEqual(dogPet.pendingTreats, 1);
+        assert.strictEqual(state.saved?.focusPose, false);
+    });
+
+    test('a lost focus pose still says 專注完成 and keeps one treat', () => {
+        const state = new MockState();
+        panel.allPets.reset();
+        panel.petPanelApp(
+            'https://test.com',
+            Theme.none,
+            ColorThemeKind.dark,
+            PetColor.black,
+            PetSize.medium,
+            PetType.blackDog,
+            false,
+            false,
+            state,
+        );
+        const pudding = createPet(PetType.puddingDog, PetColor.yellow, 'Luna');
+        const cat = createPet(PetType.cat, PetColor.brown, 'Jerry');
+        panel.allPets.push(
+            new pets.PetElement(
+                pudding.image,
+                document.createElement('div'),
+                pudding.speech,
+                pudding.pet,
+                PetColor.yellow,
+                PetType.puddingDog,
+            ),
+        );
+        panel.allPets.push(
+            new pets.PetElement(
+                cat.image,
+                document.createElement('div'),
+                cat.speech,
+                cat.pet,
+                PetColor.brown,
+                PetType.cat,
+            ),
+        );
+        window.dispatchEvent(
+            new window.MessageEvent('message', {
+                data: { command: 'focus-complete' },
+            }),
+        );
+        const dog = panel.allPets.pets.find(
+            (pet) => pet.type === PetType.blackDog,
+        );
+        assert.ok(dog);
+        const dogPet = dog.pet;
+        assert.ok(dogPet instanceof VitalsPet);
+        assert.ok(pudding.pet instanceof VitalsPet);
+        assert.strictEqual(dog.speech.textContent, LINE_FOCUS_DONE);
+        assert.strictEqual(pudding.speech.textContent, LINE_FOCUS_DONE);
+        assert.notStrictEqual(cat.speech.textContent, LINE_FOCUS_DONE);
+        assert.strictEqual(dogPet.pendingTreats, 1);
+        assert.strictEqual(pudding.pet.pendingTreats, 0);
+        assert.strictEqual(dogPet.vitals.satiety, VITAL_START);
     });
 });
 

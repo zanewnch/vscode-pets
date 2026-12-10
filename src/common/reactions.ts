@@ -12,7 +12,7 @@ export const TREAT_SATIETY = 10;
 
 export const FOCUS_MINUTES = [1, 5, 15, 25] as const;
 
-export type LocalReaction = 'test' | 'success' | 'fail';
+export type LocalReaction = 'test' | 'success' | 'fail' | 'clear';
 
 export type TaskGroupKind = 'test' | 'build' | 'other';
 
@@ -51,7 +51,12 @@ export function fixedReactionLine(reaction: unknown): string | undefined {
 export function localReactionMessage(
     reaction: unknown,
 ): { command: 'local-reaction'; reaction: LocalReaction } | undefined {
-    if (reaction !== 'test' && reaction !== 'success' && reaction !== 'fail') {
+    if (
+        reaction !== 'test' &&
+        reaction !== 'success' &&
+        reaction !== 'fail' &&
+        reaction !== 'clear'
+    ) {
         return undefined;
     }
     return { command: 'local-reaction', reaction };
@@ -122,38 +127,61 @@ export function reactionForTask(signal: TaskSignal): LocalReaction | undefined {
     return signal.exitCode === 0 ? 'success' : 'fail';
 }
 
-/** One test run can contain several processes. The line waits until they finish. */
-export class TaskReactions {
-    private runningTests = 0;
-    private sawFailure = false;
+interface OpenRun {
+    failed: boolean;
+    sawExit: boolean;
+}
 
-    onSignal(signal: TaskSignal): LocalReaction | undefined {
-        if (signal.background) {
+/**
+ * Test runs are paired by the execution object.
+ * A process exit only records the code. The line is chosen when that run ends.
+ * A failure sticks, so a later exit of 0 cannot replace 「這次沒過」.
+ * A run that ends with no exit code clears 「在測試」 once nothing else is open.
+ */
+export class RunTracker {
+    private open = new Map<object, OpenRun>();
+    private sawFailure = false;
+    private sawSuccess = false;
+
+    begin(key: object): LocalReaction {
+        if (!this.open.has(key)) {
+            this.open.set(key, { failed: false, sawExit: false });
+        }
+        return 'test';
+    }
+
+    noteExit(key: object, exitCode: number | undefined): void {
+        const run = this.open.get(key);
+        if (!run || typeof exitCode !== 'number') {
+            return;
+        }
+        run.sawExit = true;
+        if (exitCode !== 0) {
+            run.failed = true;
+        }
+    }
+
+    finish(key: object): LocalReaction | undefined {
+        const run = this.open.get(key);
+        if (!run) {
             return undefined;
         }
-        if (signal.group !== 'test') {
-            return reactionForTask(signal);
-        }
-        if (signal.phase === 'start') {
-            this.runningTests += 1;
-            return 'test';
-        }
-        if (signal.exitCode === undefined) {
-            this.runningTests = Math.max(0, this.runningTests - 1);
-            if (this.runningTests === 0) {
-                this.sawFailure = false;
-            }
-            return undefined;
-        }
-        if (signal.exitCode !== 0) {
+        this.open.delete(key);
+        if (run.failed) {
             this.sawFailure = true;
+        } else if (run.sawExit) {
+            this.sawSuccess = true;
         }
-        this.runningTests = Math.max(0, this.runningTests - 1);
-        if (this.runningTests > 0) {
+        if (this.open.size > 0) {
             return undefined;
         }
-        const outcome: LocalReaction = this.sawFailure ? 'fail' : 'success';
+        const outcome: LocalReaction = this.sawFailure
+            ? 'fail'
+            : this.sawSuccess
+              ? 'success'
+              : 'clear';
         this.sawFailure = false;
+        this.sawSuccess = false;
         return outcome;
     }
 }

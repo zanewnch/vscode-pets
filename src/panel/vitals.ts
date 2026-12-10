@@ -1,4 +1,9 @@
-import { BUBBLE_MS, LINE_FED, TREAT_SATIETY } from '../common/reactions';
+import {
+    BUBBLE_MS,
+    LINE_FED,
+    LINE_FOCUS_DONE,
+    TREAT_SATIETY,
+} from '../common/reactions';
 import { BasePetType } from './basepettype';
 import { IPetType, PetInstanceState, States } from './states';
 
@@ -307,6 +312,11 @@ export abstract class VitalsPet extends BasePetType {
 
     giveTreat(): boolean {
         this.pendingTreats += 1;
+        return true;
+    }
+
+    rewardFocus(): boolean {
+        this.showFixedLine(LINE_FOCUS_DONE, BUBBLE_MS);
         return true;
     }
 

@@ -3,6 +3,7 @@ import {
     BUBBLE_MS,
     fixedReactionLine,
     LINE_FOCUS_DONE,
+    LINE_TEST,
     normalizeReminder,
 } from '../common/reactions';
 import { IPetType } from './states';
@@ -365,6 +366,12 @@ export abstract class BasePetType implements IPetType {
         if (!this.isExclusive()) {
             return false;
         }
+        if (reaction === 'clear') {
+            if (this.speech.textContent === LINE_TEST) {
+                this.hideSpeechBubble();
+            }
+            return true;
+        }
         const line = fixedReactionLine(reaction);
         if (line === undefined) {
             return false;
@@ -467,6 +474,10 @@ export abstract class BasePetType implements IPetType {
             this.showFixedLine(LINE_FOCUS_DONE, BUBBLE_MS);
         }
         return true;
+    }
+
+    rewardFocus(): boolean {
+        return false;
     }
 
     giveTreat(): boolean {

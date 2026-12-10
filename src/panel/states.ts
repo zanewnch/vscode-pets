@@ -45,6 +45,8 @@ export interface IPetType {
     showReminder(text: string): boolean;
     beginFocus(): boolean;
     endFocus(completed: boolean): boolean;
+    /** Timer finished after the pose was lost. Still shows 「專注完成」 and keeps one treat. */
+    rewardFocus(): boolean;
     giveTreat(): boolean;
     feedTreat(): boolean;
     remove(): void;
@@ -80,6 +82,8 @@ export class PetElementState {
 export class PetPanelState {
     petStates: Array<PetElementState> | undefined;
     petCounter: number | undefined;
+    /** The one focus timer was running when the panel last saved. */
+    focusPose?: boolean;
 }
 
 export enum HorizontalDirection {

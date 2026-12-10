@@ -6,8 +6,9 @@ import {
     localReactionMessage,
     LocalReaction,
     normalizeReminder,
+    reactionForTask,
+    RunTracker,
     shellLooksLikeTest,
-    TaskReactions,
     TaskSignal,
     SingleTimer,
 } from '../common/reactions';
@@ -59,12 +60,16 @@ function taskSignal(
 export function registerLocalReactions(
     context: vscode.ExtensionContext,
     post: PanelPost,
-): void {
-    const tasks = new TaskReactions();
+): { onPanelReady: () => void } {
+    const runs = new RunTracker();
     const focus = new SingleTimer();
-    const testShells = new Set<object>();
     let focusTimer: ReturnType<typeof setTimeout> | undefined;
     let reminderTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const isForegroundTest = (task: vscode.Task): boolean => {
+        const signal = taskSignal(task, 'start');
+        return signal.group === 'test' && !signal.background;
+    };
 
     const clearFocusTimer = () => {
         if (focusTimer !== undefined) {
@@ -75,24 +80,35 @@ export function registerLocalReactions(
 
     context.subscriptions.push(
         vscode.tasks.onDidStartTask((event) => {
-            postReaction(
-                post,
-                tasks.onSignal(taskSignal(event.execution.task, 'start')),
-            );
+            if (!isForegroundTest(event.execution.task)) {
+                return;
+            }
+            postReaction(post, runs.begin(event.execution));
         }),
     );
     context.subscriptions.push(
         vscode.tasks.onDidEndTaskProcess((event) => {
-            postReaction(
-                post,
-                tasks.onSignal(
-                    taskSignal(
-                        event.execution.task,
-                        'process-end',
-                        event.exitCode,
-                    ),
-                ),
+            const signal = taskSignal(
+                event.execution.task,
+                'process-end',
+                event.exitCode,
             );
+            if (signal.background) {
+                return;
+            }
+            if (signal.group === 'test') {
+                runs.noteExit(event.execution, event.exitCode);
+                return;
+            }
+            postReaction(post, reactionForTask(signal));
+        }),
+    );
+    context.subscriptions.push(
+        vscode.tasks.onDidEndTask((event) => {
+            if (!isForegroundTest(event.execution.task)) {
+                return;
+            }
+            postReaction(post, runs.finish(event.execution));
         }),
     );
 
@@ -110,21 +126,15 @@ export function registerLocalReactions(
                 ) {
                     return;
                 }
-                testShells.add(event.execution);
-                postReaction(post, 'test');
+                postReaction(post, runs.begin(event.execution));
             }),
         );
     }
     if (shellWindow.onDidEndTerminalShellExecution) {
         context.subscriptions.push(
             shellWindow.onDidEndTerminalShellExecution((event) => {
-                if (!testShells.delete(event.execution)) {
-                    return;
-                }
-                if (typeof event.exitCode !== 'number') {
-                    return;
-                }
-                postReaction(post, event.exitCode === 0 ? 'success' : 'fail');
+                runs.noteExit(event.execution, event.exitCode);
+                postReaction(post, runs.finish(event.execution));
             }),
         );
     }
@@ -207,6 +217,12 @@ export function registerLocalReactions(
         ),
     );
 
+    const onPanelReady = () => {
+        if (focus.running) {
+            post({ command: 'focus-start' });
+        }
+    };
+
     context.subscriptions.push({
         dispose: () => {
             clearFocusTimer();
@@ -216,4 +232,6 @@ export function registerLocalReactions(
             }
         },
     });
+
+    return { onPanelReady };
 }
