@@ -1,4 +1,10 @@
 import { PetColor, PetType } from '../common/types';
+import {
+    floorSurface,
+    HorizontalSurface,
+    LEDGE,
+    nextSurfaceUnder,
+} from './ledge';
 
 export interface IPetType {
     nextFrame(): void;
@@ -27,9 +33,13 @@ export interface IPetType {
     positionBottom(bottom: number): void;
     positionLeft(left: number): void;
     width: number;
+    bodyWidth: number;
     floor: number;
+    ceiling: number;
+    label: string;
     surface: { left: number; right: number; bottom: number };
     considerLedge(allowInitialPlacement: boolean): void;
+    landOn(surface: HorizontalSurface): void;
 
     // Friends API
     name: string;
@@ -68,6 +78,11 @@ export enum HorizontalDirection {
     natural, // No change to current direction
 }
 
+export enum VerticalDirection {
+    upright,
+    inverted,
+}
+
 export const enum States {
     sitIdle = 'sit-idle',
     walkRight = 'walk-right',
@@ -76,10 +91,15 @@ export const enum States {
     runLeft = 'run-left',
     lie = 'lie',
     wallHangLeft = 'wall-hang-left',
+    wallHangRight = 'wall-hang-right',
     wallDigLeft = 'wall-dig-left',
     wallNap = 'wall-nap',
     climbWallLeft = 'climb-wall-left',
+    climbWallRight = 'climb-wall-right',
     jumpDownLeft = 'jump-down-left',
+    jumpDownRight = 'jump-down-right',
+    ceilingCrawlLeft = 'ceiling-crawl-left',
+    ceilingCrawlRight = 'ceiling-crawl-right',
     land = 'land',
     swipe = 'swipe',
     idleWithBall = 'idle-with-ball',
@@ -126,11 +146,16 @@ export class BallState {
 export function isStateAboveGround(state: States): boolean {
     return (
         state === States.climbWallLeft ||
+        state === States.climbWallRight ||
         state === States.wallDigLeft ||
         state === States.wallNap ||
         state === States.jumpDownLeft ||
+        state === States.jumpDownRight ||
+        state === States.ceilingCrawlLeft ||
+        state === States.ceilingCrawlRight ||
         state === States.land ||
-        state === States.wallHangLeft
+        state === States.wallHangLeft ||
+        state === States.wallHangRight
     );
 }
 
@@ -150,14 +175,24 @@ export function resolveState(state: string, pet: IPetType): IState {
             return new LieState(pet);
         case States.wallHangLeft:
             return new WallHangLeftState(pet);
+        case States.wallHangRight:
+            return new WallHangRightState(pet);
         case States.wallDigLeft:
             return new WallDigLeftState(pet);
         case States.wallNap:
             return new WallNapState(pet);
         case States.climbWallLeft:
             return new ClimbWallLeftState(pet);
+        case States.climbWallRight:
+            return new ClimbWallRightState(pet);
         case States.jumpDownLeft:
             return new JumpDownLeftState(pet);
+        case States.jumpDownRight:
+            return new JumpDownRightState(pet);
+        case States.ceilingCrawlLeft:
+            return new CeilingCrawlLeftState(pet);
+        case States.ceilingCrawlRight:
+            return new CeilingCrawlRightState(pet);
         case States.land:
             return new LandState(pet);
         case States.swipe:
@@ -178,6 +213,7 @@ export interface IState {
     label: string;
     spriteLabel: string;
     horizontalDirection: HorizontalDirection;
+    verticalDirection?: VerticalDirection;
     pet: IPetType;
     nextFrame(): FrameResult;
 }
@@ -449,6 +485,84 @@ export class ChaseFriendState implements IState {
     }
 }
 
+function stepClimb(pet: IPetType, side: 'left' | 'right'): FrameResult {
+    const floor = floorSurface(pet.floor);
+    if (side === 'left') {
+        pet.positionLeft(floor.left);
+    } else {
+        const maxLeft = Math.max(floor.left, floor.right - pet.bodyWidth);
+        pet.positionLeft(maxLeft);
+    }
+    const ceiling = pet.ceiling;
+    if (pet.bottom >= ceiling) {
+        pet.positionBottom(ceiling);
+        return FrameResult.stateComplete;
+    }
+    const before = pet.bottom;
+    const step = Math.max(pet.climbSpeed, 0);
+    const next = Math.min(ceiling, before + step);
+    const hang = Math.min(pet.climbHeight, ceiling);
+    // The first time a climb reaches the old hang height it still stops,
+    // so wall-hang sequences keep their mid-wall pause. A later climb that
+    // is already at that height continues to the ceiling.
+    if (before < hang && next >= hang && hang < ceiling) {
+        pet.positionBottom(hang);
+        return FrameResult.stateComplete;
+    }
+    pet.positionBottom(next);
+    if (next >= ceiling) {
+        return FrameResult.stateComplete;
+    }
+    return FrameResult.stateContinue;
+}
+
+function fallToNextSurface(pet: IPetType): FrameResult {
+    const target = nextSurfaceUnder(
+        pet.label,
+        pet.floor,
+        pet.left,
+        pet.left + pet.bodyWidth,
+        pet.bottom,
+    );
+    const nextBottom = pet.bottom - Math.max(pet.fallSpeed, 0);
+    if (nextBottom <= target.bottom) {
+        pet.landOn(target);
+        return FrameResult.stateComplete;
+    }
+    pet.positionBottom(nextBottom);
+    return FrameResult.stateContinue;
+}
+
+function crawlAlongCeiling(
+    pet: IPetType,
+    direction: HorizontalDirection,
+): FrameResult {
+    pet.positionBottom(pet.ceiling);
+    const floor = floorSurface(pet.floor);
+    const maxLeft = Math.max(floor.left, floor.right - pet.bodyWidth);
+    const movingRight = direction === HorizontalDirection.right;
+    const before = pet.left;
+    const stepped = movingRight ? before + pet.speed : before - pet.speed;
+    const after = Math.min(Math.max(stepped, floor.left), maxLeft);
+    pet.positionLeft(after);
+
+    const dropAt = movingRight ? LEDGE.right - pet.bodyWidth : LEDGE.left;
+    const crossed = movingRight
+        ? before < dropAt && after >= dropAt
+        : before > dropAt && after <= dropAt;
+    if (crossed && pet.bottom > LEDGE.bottom) {
+        const parked = movingRight
+            ? Math.min(Math.max(dropAt, LEDGE.left), LEDGE.right - 1)
+            : LEDGE.left;
+        pet.positionLeft(Math.min(Math.max(parked, floor.left), maxLeft));
+        return FrameResult.stateComplete;
+    }
+    if (movingRight ? after >= maxLeft : after <= floor.left) {
+        return FrameResult.stateComplete;
+    }
+    return FrameResult.stateContinue;
+}
+
 export class ClimbWallLeftState implements IState {
     label = States.climbWallLeft;
     spriteLabel = 'wallclimb';
@@ -460,11 +574,22 @@ export class ClimbWallLeftState implements IState {
     }
 
     nextFrame(): FrameResult {
-        this.pet.positionBottom(this.pet.bottom + this.pet.climbSpeed);
-        if (this.pet.bottom >= this.pet.climbHeight) {
-            return FrameResult.stateComplete;
-        }
-        return FrameResult.stateContinue;
+        return stepClimb(this.pet, 'left');
+    }
+}
+
+export class ClimbWallRightState implements IState {
+    label = States.climbWallRight;
+    spriteLabel = 'wallclimb';
+    horizontalDirection = HorizontalDirection.right;
+    pet: IPetType;
+
+    constructor(pet: IPetType) {
+        this.pet = pet;
+    }
+
+    nextFrame(): FrameResult {
+        return stepClimb(this.pet, 'right');
     }
 }
 
@@ -479,13 +604,62 @@ export class JumpDownLeftState implements IState {
     }
 
     nextFrame(): FrameResult {
-        this.pet.positionBottom(this.pet.bottom - this.pet.fallSpeed);
-        if (this.pet.bottom <= this.pet.floor) {
-            this.pet.positionBottom(this.pet.floor);
-            return FrameResult.stateComplete;
-        }
-        return FrameResult.stateContinue;
+        return fallToNextSurface(this.pet);
     }
+}
+
+export class JumpDownRightState implements IState {
+    label = States.jumpDownRight;
+    spriteLabel = 'fall_from_grab';
+    horizontalDirection = HorizontalDirection.left;
+    pet: IPetType;
+
+    constructor(pet: IPetType) {
+        this.pet = pet;
+    }
+
+    nextFrame(): FrameResult {
+        return fallToNextSurface(this.pet);
+    }
+}
+
+export class CeilingCrawlLeftState implements IState {
+    label = States.ceilingCrawlLeft;
+    spriteLabel = 'wallclimb';
+    horizontalDirection = HorizontalDirection.left;
+    verticalDirection = VerticalDirection.inverted;
+    pet: IPetType;
+
+    constructor(pet: IPetType) {
+        this.pet = pet;
+    }
+
+    nextFrame(): FrameResult {
+        return crawlAlongCeiling(this.pet, HorizontalDirection.left);
+    }
+}
+
+export class CeilingCrawlRightState implements IState {
+    label = States.ceilingCrawlRight;
+    spriteLabel = 'wallclimb';
+    horizontalDirection = HorizontalDirection.right;
+    verticalDirection = VerticalDirection.inverted;
+    pet: IPetType;
+
+    constructor(pet: IPetType) {
+        this.pet = pet;
+    }
+
+    nextFrame(): FrameResult {
+        return crawlAlongCeiling(this.pet, HorizontalDirection.right);
+    }
+}
+
+export class WallHangRightState extends AbstractStaticState {
+    label = States.wallHangRight;
+    spriteLabel = 'wallgrab';
+    horizontalDirection = HorizontalDirection.right;
+    holdTime = 50;
 }
 
 export class StandRightState extends AbstractStaticState {

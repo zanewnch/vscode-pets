@@ -11,10 +11,16 @@ import {
     ChaseState,
     ChaseCursorState,
     HorizontalDirection,
+    VerticalDirection,
     FrameResult,
     getPointerClientX,
 } from './states';
-import { floorSurface, LEDGE, mayStandOnLedge } from './ledge';
+import {
+    floorSurface,
+    HorizontalSurface,
+    LEDGE,
+    mayStandOnLedge,
+} from './ledge';
 
 export class InvalidStateError extends Error {
     fromState: States;
@@ -162,6 +168,15 @@ export abstract class BasePetType implements IPetType {
         return this._floor;
     }
 
+    get bodyWidth(): number {
+        return Math.max(this.width, this.calculateSpriteWidth(this._size));
+    }
+
+    get ceiling(): number {
+        const top = window.innerHeight - this.calculateSpriteWidth(this._size);
+        return Math.max(this._floor, top);
+    }
+
     get surface() {
         if (this._onLedge) {
             return LEDGE;
@@ -181,6 +196,18 @@ export abstract class BasePetType implements IPetType {
             this._onLedge = true;
             this.positionBottom(LEDGE.bottom);
         }
+    }
+
+    landOn(surface: HorizontalSurface): void {
+        this._onLedge =
+            mayStandOnLedge(this.label) &&
+            surface.left === LEDGE.left &&
+            surface.right === LEDGE.right &&
+            surface.bottom === LEDGE.bottom;
+        const maxLeft = Math.max(surface.left, surface.right - this.bodyWidth);
+        const clamped = Math.min(Math.max(this._left, surface.left), maxLeft);
+        this.positionLeft(clamped);
+        this.positionBottom(surface.bottom);
     }
 
     get hello(): string {
@@ -310,11 +337,19 @@ export abstract class BasePetType implements IPetType {
     }
 
     faceLeft() {
-        this.el.style.transform = 'scaleX(-1)';
+        this.applyHorizontalScale(-1);
     }
 
     faceRight() {
-        this.el.style.transform = 'scaleX(1)';
+        this.applyHorizontalScale(1);
+    }
+
+    private applyHorizontalScale(scaleX: number) {
+        const inverted =
+            this.currentState.verticalDirection === VerticalDirection.inverted;
+        this.el.style.transform = inverted
+            ? `scaleX(${scaleX}) scaleY(-1)`
+            : `scaleX(${scaleX})`;
     }
 
     setAnimation(face: string) {
@@ -400,7 +435,60 @@ export abstract class BasePetType implements IPetType {
         ) {
             return this.sitOrTurn(fromState);
         }
+        const aerial = this.aerialSuccessor(fromState);
+        if (aerial) {
+            return aerial;
+        }
         return this.chooseNextState(fromState);
+    }
+
+    private hasSequenceState(state: States): boolean {
+        return this.sequence.sequenceStates.some(
+            (node) => node.state === state,
+        );
+    }
+
+    private aerialSuccessor(fromState: States): States | undefined {
+        if (
+            (fromState === States.climbWallLeft ||
+                fromState === States.climbWallRight) &&
+            this.bottom >= this.ceiling
+        ) {
+            const across =
+                fromState === States.climbWallLeft
+                    ? States.ceilingCrawlRight
+                    : States.ceilingCrawlLeft;
+            if (this.hasSequenceState(across)) {
+                return across;
+            }
+        }
+        if (
+            fromState !== States.ceilingCrawlLeft &&
+            fromState !== States.ceilingCrawlRight
+        ) {
+            return undefined;
+        }
+        const movingRight = fromState === States.ceilingCrawlRight;
+        const fall = movingRight ? States.jumpDownRight : States.jumpDownLeft;
+        const hang = movingRight ? States.wallHangRight : States.wallHangLeft;
+        if (this.aboveLedge() && this.hasSequenceState(fall)) {
+            return fall;
+        }
+        if (this.hasSequenceState(hang)) {
+            return hang;
+        }
+        if (this.hasSequenceState(fall)) {
+            return fall;
+        }
+        return undefined;
+    }
+
+    private aboveLedge(): boolean {
+        if (!mayStandOnLedge(this.label) || this.bottom <= LEDGE.bottom) {
+            return false;
+        }
+        const right = this.left + this.bodyWidth;
+        return this.left < LEDGE.right && right > LEDGE.left;
     }
 
     private isGroundLocomotion(state: States): boolean {
