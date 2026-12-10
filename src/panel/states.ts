@@ -31,6 +31,7 @@ export interface IPetType {
     floor: number;
     surface: { left: number; right: number; bottom: number };
     considerLedge(allowInitialPlacement: boolean): void;
+    savedPosition(): { left: number; bottom: number };
 
     // Friends API
     name: string;
@@ -552,6 +553,8 @@ export class ChaseCursorState implements IState {
     pet: IPetType;
     private phase: ChasePhase = 'run';
     private phaseFrame = 0;
+    private lastTargetX: number | undefined;
+    private lastTargetY: number | undefined;
 
     constructor(pet: IPetType) {
         this.pet = pet;
@@ -589,7 +592,13 @@ export class ChaseCursorState implements IState {
             : this.pet.bottom;
         const blocked =
             nextLeft === this.pet.left && nextBottom === this.pet.bottom;
-        if (beside || blocked || !compass) {
+        const pointerStill =
+            this.lastTargetX === targetX && this.lastTargetY === targetY;
+        this.lastTargetX = targetX;
+        this.lastTargetY = targetY;
+        // Lie only after the pointer has stopped. A moving pointer, even one
+        // the pet has already reached, keeps the run going.
+        if (pointerStill && (beside || blocked || !compass)) {
             this.settle(bounds);
             return FrameResult.stateContinue;
         }
@@ -598,6 +607,13 @@ export class ChaseCursorState implements IState {
             return FrameResult.stateContinue;
         }
         if (this.phase === 'alert' && this.tickAlert()) {
+            return FrameResult.stateContinue;
+        }
+        if (!compass) {
+            this.phase = 'run';
+            this.phaseFrame = 0;
+            this.spriteLabel = 'run';
+            this.facingOverride = undefined;
             return FrameResult.stateContinue;
         }
         this.runToward(compass, nextLeft, nextBottom);
