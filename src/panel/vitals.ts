@@ -270,7 +270,8 @@ export class PetVitals {
             typeof state.vitalsUpdatedAt === 'number' &&
             Number.isFinite(state.vitalsUpdatedAt)
         ) {
-            this.addSatiety(now - state.vitalsUpdatedAt);
+            // Same hidden gap as catchUpSatiety: 飽食, 口渴, and 健康.
+            this.passTime(now - state.vitalsUpdatedAt);
         }
         this.updatedAt = now;
     }
@@ -299,12 +300,32 @@ export class PetVitals {
         if (elapsedMs <= 0) {
             return;
         }
-        const illBefore = this.isIll();
+        const illMs = this.illDuration(elapsedMs);
         this.addSatiety(elapsedMs);
         this.addThirst(elapsedMs);
-        if (illBefore || this.isIll()) {
-            this.addHealthDrain(elapsedMs);
+        this.addHealthDrain(illMs);
+    }
+
+    /**
+     * 健康 falls only while 飽食 is already in the low band.
+     * Time before the crossing does not count.
+     */
+    private illDuration(elapsedMs: number): number {
+        if (this.isIll()) {
+            return elapsedMs;
         }
+        const pointsUntilIll = this.satiety - (SATIETY_LOW - 1);
+        if (pointsUntilIll <= 0) {
+            return elapsedMs;
+        }
+        const msUntilIll =
+            SATIETY_MS_PER_POINT -
+            this.satietyMs +
+            (pointsUntilIll - 1) * SATIETY_MS_PER_POINT;
+        if (elapsedMs <= msUntilIll) {
+            return 0;
+        }
+        return elapsedMs - msUntilIll;
     }
 
     private addSatiety(elapsedMs: number): void {
