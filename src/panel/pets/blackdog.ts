@@ -78,6 +78,10 @@ export class BlackDog extends BasePetType {
         this.currentState = resolveState(this.currentStateEnum, this);
         this.showSpeechBubble('❤️');
     }
+
+    waveInPlace(): boolean {
+        return this.waveOnFloor();
+    }
 }
 
 export const BLACK_DOG_NAMES: ReadonlyArray<string> = [

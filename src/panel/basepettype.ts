@@ -7,6 +7,7 @@ import {
     resolveState,
     PetInstanceState,
     isStateAboveGround,
+    isFloorWanderState,
     BallState,
     ChaseState,
     HorizontalDirection,
@@ -262,6 +263,27 @@ export abstract class BasePetType implements IPetType {
         this.showSpeechBubble('👋');
     }
 
+    /// Other pets ignore a double-tap. Black dog and pudding dog override this.
+    waveInPlace(): boolean {
+        return false;
+    }
+
+    /// Play the existing swipe GIF in place, then resume the same floor action.
+    /// Does not open a bubble, and does not start during chase or a script.
+    protected waveOnFloor(): boolean {
+        if (!isFloorWanderState(this.currentStateEnum)) {
+            return false;
+        }
+        if (this.hasFriend && this.friend?.isPlaying) {
+            return false;
+        }
+        this.holdState = this.currentState;
+        this.holdStateEnum = this.currentStateEnum;
+        this.currentStateEnum = States.swipe;
+        this.currentState = resolveState(this.currentStateEnum, this);
+        return true;
+    }
+
     chase(ballState: BallState, canvas: HTMLCanvasElement) {
         this.currentStateEnum = States.chase;
         this.currentState = new ChaseState(this, ballState, canvas);
@@ -330,24 +352,33 @@ export abstract class BasePetType implements IPetType {
 
         var frameResult = this.currentState.nextFrame();
         if (frameResult === FrameResult.stateComplete) {
-            // If recovering from swipe..
-            if (this.holdState && this.holdStateEnum) {
+            // A double-tap or hover wave holds the floor action and resumes it.
+            // Ball chase, friend chase, and a scripted swipe follow their own
+            // sequence instead of restoring that held action.
+            if (
+                this.currentStateEnum === States.swipe &&
+                this.holdState &&
+                this.holdStateEnum
+            ) {
                 this.currentState = this.holdState;
                 this.currentStateEnum = this.holdStateEnum;
                 this.holdState = undefined;
                 this.holdStateEnum = undefined;
                 return;
             }
+            this.holdState = undefined;
+            this.holdStateEnum = undefined;
 
             var nextState = this.chooseNextState(this.currentStateEnum);
             this.currentState = resolveState(nextState, this);
             this.currentStateEnum = nextState;
         } else if (frameResult === FrameResult.stateCancel) {
-            if (this.currentStateEnum === States.chase) {
-                var nextState = this.chooseNextState(States.idleWithBall);
-                this.currentState = resolveState(nextState, this);
-                this.currentStateEnum = nextState;
-            } else if (this.currentStateEnum === States.chaseFriend) {
+            this.holdState = undefined;
+            this.holdStateEnum = undefined;
+            if (
+                this.currentStateEnum === States.chase ||
+                this.currentStateEnum === States.chaseFriend
+            ) {
                 var nextState = this.chooseNextState(States.idleWithBall);
                 this.currentState = resolveState(nextState, this);
                 this.currentStateEnum = nextState;
