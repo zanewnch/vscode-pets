@@ -17,6 +17,7 @@ import {
     ChaseFriendState,
     ChaseState,
     EDITOR_WRITING_LINE,
+    PetPanelState,
     States,
     setPointerClientX,
 } from '../../panel/states';
@@ -29,6 +30,7 @@ import {
     applySoundSettings,
     cancelFocus,
     hasPendingSnack,
+    isFocusRunning,
     resetDyberSession,
     setFollowQueue,
     soundFor,
@@ -345,6 +347,94 @@ suite('DyberPet slice', () => {
         pet.nextFrame();
         assert.strictEqual(pet.currentStateEnum, States.writingNotice);
         assert.strictEqual(speech.textContent, EDITOR_WRITING_LINE);
+    });
+
+    test('focus stands once a running friend stops, and does not chase the cursor', () => {
+        const leader = pushPet(PetType.blackDog, PetColor.black, 'Runner', 80);
+        const friend = pushPet(
+            PetType.puddingDog,
+            PetColor.yellow,
+            'Partner',
+            200,
+        );
+        leader.pet.makeFriendsWith(friend.pet);
+        friend.pet.makeFriendsWith(leader.pet);
+        leader.pet.recoverState({ currentStateEnum: States.runRight });
+        friend.pet.recoverState({ currentStateEnum: States.runRight });
+        setPointerClientX(0);
+        const now = 1_000_000;
+        startFocus(60_000, now);
+        panel.stepPets(now);
+        panel.stepPets(now + 1);
+        const leaderPet = leader.pet as VitalsPet;
+        const friendPet = friend.pet as VitalsPet;
+        assert.strictEqual(leaderPet.currentStateEnum, States.sitIdle);
+        assert.strictEqual(friendPet.currentStateEnum, States.sitIdle);
+        assert.ok(leader.el.src.endsWith('_idle_8fps.gif'));
+        assert.ok(friend.el.src.endsWith('_idle_8fps.gif'));
+    });
+
+    test('reloading the panel keeps the focus timer and the snack', () => {
+        const saved: { state?: PetPanelState } = {};
+        const api = {
+            getState: () => saved.state,
+            setState: (state: PetPanelState) => {
+                saved.state = state;
+            },
+            postMessage: () => undefined,
+        };
+        panel.allPets.reset();
+        panel.petPanelApp(
+            'https://test.com',
+            Theme.none,
+            ColorThemeKind.dark,
+            PetColor.black,
+            PetSize.small,
+            PetType.blackDog,
+            false,
+            true,
+            api,
+        );
+        window.dispatchEvent(
+            new window.MessageEvent('message', {
+                data: { command: 'start-focus', durationMs: 5_000 },
+            }),
+        );
+        const endsAt = saved.state?.focusEndsAt ?? 0;
+        assert.ok(endsAt > Date.now());
+        panel.allPets.reset();
+        resetDyberSession();
+        panel.petPanelApp(
+            'https://test.com',
+            Theme.none,
+            ColorThemeKind.dark,
+            PetColor.black,
+            PetSize.small,
+            PetType.blackDog,
+            false,
+            true,
+            api,
+        );
+        assert.strictEqual(isFocusRunning(), true);
+        assert.strictEqual(panel.stepPets(endsAt - 1), false);
+        assert.strictEqual(panel.stepPets(endsAt), true);
+        assert.strictEqual(hasPendingSnack(), true);
+        panel.saveState(api);
+        panel.allPets.reset();
+        resetDyberSession();
+        panel.petPanelApp(
+            'https://test.com',
+            Theme.none,
+            ColorThemeKind.dark,
+            PetColor.black,
+            PetSize.small,
+            PetType.blackDog,
+            false,
+            true,
+            api,
+        );
+        assert.strictEqual(isFocusRunning(), false);
+        assert.strictEqual(hasPendingSnack(), true);
     });
 
     test('sound stays off until the user turns it on and names a file', () => {

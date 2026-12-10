@@ -269,6 +269,25 @@ class FocusClock {
         return true;
     }
 
+    /** endsAt is 0 when the timer is not running. The snack is separate. */
+    session(): { endsAt: number; snack: boolean } {
+        return {
+            endsAt: this.running ? this.endsAt : 0,
+            snack: this.snack,
+        };
+    }
+
+    restore(endsAt: number, snack: boolean): void {
+        this.snack = snack;
+        if (endsAt > 0 && Number.isFinite(endsAt)) {
+            this.running = true;
+            this.endsAt = endsAt;
+            return;
+        }
+        this.running = false;
+        this.endsAt = 0;
+    }
+
     reset(): void {
         this.running = false;
         this.endsAt = 0;
@@ -300,6 +319,14 @@ export function completeFocus(now: number): boolean {
 
 export function takeSnack(): boolean {
     return focus.takeSnack();
+}
+
+export function focusSession(): { endsAt: number; snack: boolean } {
+    return focus.session();
+}
+
+export function restoreFocus(endsAt: number, snack: boolean): void {
+    focus.restore(endsAt, snack);
 }
 
 export function resetDyberSession(): void {

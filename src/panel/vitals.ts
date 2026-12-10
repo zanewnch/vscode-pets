@@ -1,10 +1,16 @@
 import { BasePetType } from './basepettype';
-import { isFocusRunning, isWanderChoice, wanderStateForVitals } from './dyber';
+import {
+    isFocusRunning,
+    isFollowQueueOn,
+    isWanderChoice,
+    wanderStateForVitals,
+} from './dyber';
 import {
     IPetType,
     PetInstanceState,
     States,
     getPointerClientX,
+    isStateAboveGround,
 } from './states';
 
 /** Whole points. 飽食, 精力, and 好感 all use this range and start in the middle. */
@@ -356,20 +362,31 @@ export abstract class VitalsPet extends BasePetType {
     }
 }
 
-/** Dogs in focus stand still, unless a chase or the writing pause already owns them. */
+/**
+ * Dogs in focus stand still.
+ * A ball chase, or a friend who is still running left or right, keeps going.
+ * The writing pause also keeps its own timer.
+ */
 export function holdsFocusPose(pet: IPetType): boolean {
     if (!isFocusRunning() || !(pet instanceof VitalsPet)) {
         return false;
     }
-    if (
-        pet.currentStateEnum === States.chase ||
-        pet.currentStateEnum === States.chaseFriend ||
-        pet.currentStateEnum === States.writingNotice
-    ) {
+    if (pet.currentStateEnum === States.chase) {
         return false;
     }
-    if (pet.hasFriend && pet.friend?.isPlaying && pet.isMoving) {
+    if (pet.currentStateEnum === States.writingNotice) {
         return false;
     }
-    return true;
+    return !friendStillRunning(pet);
+}
+
+/** Friend chase outranks focus only while that friend is running. */
+function friendStillRunning(pet: VitalsPet): boolean {
+    return (
+        !isFollowQueueOn() &&
+        pet.hasFriend &&
+        pet.friend?.isPlaying === true &&
+        pet.isMoving &&
+        !isStateAboveGround(pet.currentStateEnum)
+    );
 }

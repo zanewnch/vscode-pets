@@ -24,11 +24,13 @@ import {
     applySoundSettings,
     cancelFocus,
     completeFocus,
+    focusSession,
     followerLefts,
     hasPendingSnack,
     isFollowQueueOn,
     isTravelingState,
     playPetSound,
+    restoreFocus,
     setFollowQueue,
     startFocus,
     takeSnack,
@@ -187,6 +189,9 @@ export function saveState(stateApi?: VscodeStateApi) {
         });
     });
     state.petCounter = petCounter;
+    const session = focusSession();
+    state.focusEndsAt = session.endsAt;
+    state.focusSnack = session.snack;
     stateApi?.setState(state);
 }
 
@@ -252,6 +257,9 @@ function recoverState(
             }
         }
     });
+    if (state?.focusEndsAt !== undefined || state?.focusSnack !== undefined) {
+        restoreFocus(state.focusEndsAt ?? 0, state.focusSnack === true);
+    }
 }
 
 function randomStartPosition(): number {
@@ -523,15 +531,18 @@ export function petPanelApp(
                     startFocus(Number(message.durationMs), Date.now()),
                     stateApi,
                 );
+                saveState(stateApi);
                 break;
             case 'cancel-focus':
                 stateApi?.postMessage({
                     command: 'info',
                     text: cancelFocus() ? '專注已取消' : '現在沒有專注',
                 });
+                saveState(stateApi);
                 break;
             case 'feed-snack':
                 feedPendingSnack(stateApi);
+                saveState(stateApi);
                 break;
             case 'set-vital':
                 setDogVital(
