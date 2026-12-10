@@ -98,13 +98,28 @@ export enum FrameResult {
 }
 
 let pointerClientX: number | undefined;
+let pointerClientY: number | undefined;
 
-export function setPointerClientX(clientX: number | undefined): void {
+export function setPointerClientX(
+    clientX: number | undefined,
+    clientY?: number,
+): void {
     pointerClientX = clientX;
+    if (clientX === undefined) {
+        pointerClientY = undefined;
+        return;
+    }
+    if (clientY !== undefined) {
+        pointerClientY = clientY;
+    }
 }
 
 export function getPointerClientX(): number | undefined {
     return pointerClientX;
+}
+
+export function getPointerClientY(): number | undefined {
+    return pointerClientY;
 }
 
 export class BallState {
@@ -179,6 +194,8 @@ export interface IState {
     spriteLabel: string;
     horizontalDirection: HorizontalDirection;
     pet: IPetType;
+    /** Wall scratch faces the wall. Other frames leave this unset. */
+    facingOverride?: HorizontalDirection;
     nextFrame(): FrameResult;
 }
 
@@ -376,14 +393,125 @@ export class ChaseState implements IState {
     }
 }
 
-const CURSOR_BESIDE_PX = 15;
+export const CURSOR_BESIDE_PX = 15;
+export const CURSOR_ALERT_FRAMES = 6;
+export const CURSOR_LIE_FRAMES = 25;
+export const CURSOR_SCRATCH_FRAMES = 15;
+export const CURSOR_WALL_PX = 32;
+
+export type CursorCompass = 'N' | 'NE' | 'E' | 'SE' | 'S' | 'SW' | 'W' | 'NW';
+
+/**
+ * Eight-way direction from the pet toward the pointer.
+ * diffX > 0 means the pointer is to the left. diffY > 0 means it is above.
+ * A component counts only when it is more than half the distance, so the
+ * step is one of N, NE, E, SE, S, SW, W, NW.
+ */
+export function chaseCompass(
+    diffX: number,
+    diffY: number,
+): CursorCompass | undefined {
+    const distance = Math.hypot(diffX, diffY);
+    if (distance === 0) {
+        return undefined;
+    }
+    let compass = '';
+    const north = diffY / distance;
+    const west = diffX / distance;
+    if (north > 0.5) {
+        compass = 'N';
+    } else if (north < -0.5) {
+        compass = 'S';
+    }
+    if (west > 0.5) {
+        compass += 'W';
+    } else if (west < -0.5) {
+        compass += 'E';
+    }
+    return isCursorCompass(compass) ? compass : undefined;
+}
+
+function isCursorCompass(value: string): value is CursorCompass {
+    return (
+        value === 'N' ||
+        value === 'NE' ||
+        value === 'E' ||
+        value === 'SE' ||
+        value === 'S' ||
+        value === 'SW' ||
+        value === 'W' ||
+        value === 'NW'
+    );
+}
+
+function compassStep(compass: CursorCompass): { x: number; y: number } {
+    let x = 0;
+    let y = 0;
+    if (compass.includes('E')) {
+        x = 1;
+    } else if (compass.includes('W')) {
+        x = -1;
+    }
+    if (compass.includes('N')) {
+        y = 1;
+    } else if (compass.includes('S')) {
+        y = -1;
+    }
+    if (x !== 0 && y !== 0) {
+        x *= Math.SQRT1_2;
+        y *= Math.SQRT1_2;
+    }
+    return { x, y };
+}
+
+function clamp(value: number, min: number, max: number): number {
+    return Math.min(Math.max(value, min), max);
+}
+
+interface PanelBounds {
+    minLeft: number;
+    maxLeft: number;
+    minBottom: number;
+    maxBottom: number;
+}
+
+function panelBounds(pet: IPetType): PanelBounds {
+    const span = pet.width > 0 ? pet.width : 0;
+    const minLeft = 0;
+    const minBottom = 0;
+    return {
+        minLeft,
+        minBottom,
+        maxLeft: Math.max(minLeft, window.innerWidth - span),
+        maxBottom: Math.max(minBottom, window.innerHeight - span),
+    };
+}
+
+function wallFacing(
+    pet: IPetType,
+    bounds: PanelBounds,
+): HorizontalDirection | undefined {
+    const atLeft = pet.left <= bounds.minLeft + CURSOR_WALL_PX;
+    const atRight = pet.left >= bounds.maxLeft - CURSOR_WALL_PX;
+    if (atLeft && !atRight) {
+        return HorizontalDirection.left;
+    }
+    if (atRight && !atLeft) {
+        return HorizontalDirection.right;
+    }
+    return undefined;
+}
+
+type ChasePhase = 'run' | 'lie' | 'scratch' | 'alert';
 
 export class ChaseCursorState implements IState {
     label = States.chaseCursor;
     spriteLabel = 'run';
     horizontalDirection = HorizontalDirection.left;
+    facingOverride: HorizontalDirection | undefined = undefined;
     pet: IPetType;
-    private lastTargetX: number | undefined;
+    private phase: ChasePhase = 'run';
+    private phaseFrame = 0;
 
     constructor(pet: IPetType) {
         this.pet = pet;
@@ -391,34 +519,129 @@ export class ChaseCursorState implements IState {
 
     nextFrame(): FrameResult {
         const targetX = getPointerClientX();
+        const targetY = getPointerClientY();
         if (targetX === undefined) {
             return FrameResult.stateCancel;
         }
-        this.horizontalDirection =
-            this.pet.left > targetX
-                ? HorizontalDirection.left
-                : HorizontalDirection.right;
-        const xUnchanged = this.lastTargetX === targetX;
-        this.lastTargetX = targetX;
-        const minLeft = this.pet.surface.left;
-        const maxLeft = Math.max(
-            minLeft,
-            this.pet.surface.right - this.pet.width,
-        );
-        const stepped =
-            this.pet.left > targetX
-                ? this.pet.left - this.pet.speed
-                : this.pet.left + this.pet.speed;
-        const nextLeft = Math.min(Math.max(stepped, minLeft), maxLeft);
-        const beside = Math.abs(this.pet.left - targetX) <= CURSOR_BESIDE_PX;
-        const blocked = nextLeft === this.pet.left;
-        if (xUnchanged && (beside || blocked)) {
-            this.spriteLabel = this.pet.hasLie ? 'lie' : 'idle';
+        const cursorFromBottom =
+            targetY === undefined
+                ? this.pet.bottom
+                : window.innerHeight - targetY;
+        const diffX = this.pet.left - targetX;
+        const diffY = cursorFromBottom - this.pet.bottom;
+        const beside = Math.hypot(diffX, diffY) <= CURSOR_BESIDE_PX;
+        const bounds = panelBounds(this.pet);
+        const compass = chaseCompass(diffX, diffY);
+        const step = compass ? compassStep(compass) : undefined;
+        const nextLeft = step
+            ? clamp(
+                  this.pet.left + step.x * this.pet.speed,
+                  bounds.minLeft,
+                  bounds.maxLeft,
+              )
+            : this.pet.left;
+        const nextBottom = step
+            ? clamp(
+                  this.pet.bottom + step.y * this.pet.speed,
+                  bounds.minBottom,
+                  bounds.maxBottom,
+              )
+            : this.pet.bottom;
+        const blocked =
+            nextLeft === this.pet.left && nextBottom === this.pet.bottom;
+        if (beside || blocked || !compass) {
+            this.settle(bounds);
             return FrameResult.stateContinue;
         }
-        this.spriteLabel = 'run';
-        this.pet.positionLeft(nextLeft);
+        if (this.phase === 'lie' || this.phase === 'scratch') {
+            this.beginAlert();
+            return FrameResult.stateContinue;
+        }
+        if (this.phase === 'alert' && this.tickAlert()) {
+            return FrameResult.stateContinue;
+        }
+        this.runToward(compass, nextLeft, nextBottom);
         return FrameResult.stateContinue;
+    }
+
+    private restSprite(): string {
+        return this.pet.hasLie ? 'lie' : 'idle';
+    }
+
+    private settle(bounds: PanelBounds) {
+        if (this.phase === 'run' || this.phase === 'alert') {
+            this.phase = 'lie';
+            this.phaseFrame = 0;
+        }
+        if (this.phase === 'scratch') {
+            this.phaseFrame += 1;
+            if (this.phaseFrame >= CURSOR_SCRATCH_FRAMES) {
+                this.phase = 'lie';
+                this.phaseFrame = 0;
+                this.spriteLabel = this.restSprite();
+                this.facingOverride = undefined;
+                return;
+            }
+            this.applyScratch(bounds);
+            return;
+        }
+        this.phase = 'lie';
+        this.spriteLabel = this.restSprite();
+        this.facingOverride = undefined;
+        this.phaseFrame += 1;
+        if (this.phaseFrame >= CURSOR_LIE_FRAMES) {
+            this.phase = 'scratch';
+            this.phaseFrame = 0;
+            this.applyScratch(bounds);
+        }
+    }
+
+    private applyScratch(bounds: PanelBounds) {
+        this.spriteLabel = 'swipe';
+        this.facingOverride = wallFacing(this.pet, bounds);
+        if (this.facingOverride === HorizontalDirection.left) {
+            this.horizontalDirection = HorizontalDirection.left;
+        } else if (this.facingOverride === HorizontalDirection.right) {
+            this.horizontalDirection = HorizontalDirection.right;
+        } else {
+            this.horizontalDirection = HorizontalDirection.natural;
+        }
+    }
+
+    private beginAlert() {
+        this.phase = 'alert';
+        this.phaseFrame = CURSOR_ALERT_FRAMES;
+        this.spriteLabel = 'idle';
+        this.facingOverride = undefined;
+        this.horizontalDirection = HorizontalDirection.natural;
+    }
+
+    private tickAlert(): boolean {
+        this.spriteLabel = 'idle';
+        this.facingOverride = undefined;
+        this.horizontalDirection = HorizontalDirection.natural;
+        this.phaseFrame -= 1;
+        if (this.phaseFrame > 0) {
+            return true;
+        }
+        this.phase = 'run';
+        return false;
+    }
+
+    private runToward(compass: CursorCompass, left: number, bottom: number) {
+        this.phase = 'run';
+        this.phaseFrame = 0;
+        this.spriteLabel = 'run';
+        this.facingOverride = undefined;
+        if (compass.includes('W')) {
+            this.horizontalDirection = HorizontalDirection.left;
+        } else if (compass.includes('E')) {
+            this.horizontalDirection = HorizontalDirection.right;
+        } else {
+            this.horizontalDirection = HorizontalDirection.natural;
+        }
+        this.pet.positionLeft(left);
+        this.pet.positionBottom(bottom);
     }
 }
 

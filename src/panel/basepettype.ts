@@ -305,6 +305,9 @@ export abstract class BasePetType implements IPetType {
     }
 
     chase(ballState: BallState, canvas: HTMLCanvasElement) {
+        if (this.currentStateEnum === States.chaseCursor) {
+            this.landOnSurface();
+        }
         this.currentStateEnum = States.chase;
         this.currentState = new ChaseState(this, ballState, canvas);
     }
@@ -356,6 +359,9 @@ export abstract class BasePetType implements IPetType {
                 this.friend?.isPlaying &&
                 !isStateAboveGround(this.currentStateEnum)
             ) {
+                if (this.currentStateEnum === States.chaseCursor) {
+                    this.landOnSurface();
+                }
                 this.currentState = resolveState(States.chaseFriend, this);
                 this.currentStateEnum = States.chaseFriend;
                 return;
@@ -462,6 +468,7 @@ export abstract class BasePetType implements IPetType {
     }
 
     private resumeWander() {
+        this.landOnSurface();
         const saved = this.wanderState;
         const savedEnum = this.wanderStateEnum;
         this.wanderState = undefined;
@@ -481,7 +488,26 @@ export abstract class BasePetType implements IPetType {
         this.currentState = resolveState(this.currentStateEnum, this);
     }
 
+    private landOnSurface() {
+        const surface = this.surface;
+        this.positionBottom(surface.bottom);
+        const maxLeft = Math.max(surface.left, surface.right - this.width);
+        const left = Math.min(Math.max(this.left, surface.left), maxLeft);
+        if (left !== this.left) {
+            this.positionLeft(left);
+        }
+    }
+
     private faceCurrentFrame() {
+        const override = this.currentState.facingOverride;
+        if (override === HorizontalDirection.left) {
+            this.faceLeft();
+            return;
+        }
+        if (override === HorizontalDirection.right) {
+            this.faceRight();
+            return;
+        }
         const pointerX = getPointerClientX();
         if (
             pointerX !== undefined &&

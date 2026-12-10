@@ -249,7 +249,7 @@ function bindPointerListeners() {
     pointerListenersBound = true;
     // ball.ts assigns window.onmousemove while a throw is armed.
     document.addEventListener('mousemove', (event) => {
-        setPointerClientX(event.clientX);
+        setPointerClientX(event.clientX, event.clientY);
     });
     document.documentElement.addEventListener('mouseleave', () => {
         setPointerClientX(undefined);
