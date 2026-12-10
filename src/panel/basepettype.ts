@@ -1,4 +1,4 @@
-import { PetColor, PetSize, PetSpeed } from '../common/types';
+import { PetColor, PetSize, PetSpeed, PetType } from '../common/types';
 import { IPetType } from './states';
 import { ISequenceTree } from './sequences';
 import {
@@ -13,6 +13,8 @@ import {
     ChaseCursorState,
     HorizontalDirection,
     FrameResult,
+    WritingNoticeState,
+    EDITOR_WRITING_LINE,
     getPointerClientX,
 } from './states';
 import { floorSurface, LEDGE, mayStandOnLedge } from './ledge';
@@ -57,6 +59,7 @@ export abstract class BasePetType implements IPetType {
     protected _climbSpeed: number = 1;
     protected _climbHeight: number = 100;
     protected _fallSpeed: number = 5;
+    private speechTimer: ReturnType<typeof setTimeout> | undefined;
 
     constructor(
         spriteElement: HTMLImageElement,
@@ -267,13 +270,25 @@ export abstract class BasePetType implements IPetType {
 
     get canSwipe() {
         return (
+            this.currentStateEnum !== States.writingNotice &&
             !isStateAboveGround(this.currentStateEnum) &&
             this.currentStateEnum !== States.chaseCursor
         );
     }
 
     get canChase() {
-        return !isStateAboveGround(this.currentStateEnum) && this.isMoving;
+        return (
+            this.currentStateEnum !== States.writingNotice &&
+            !isStateAboveGround(this.currentStateEnum) &&
+            this.isMoving
+        );
+    }
+
+    private clearSpeechTimer() {
+        if (this.speechTimer !== undefined) {
+            clearTimeout(this.speechTimer);
+            this.speechTimer = undefined;
+        }
     }
 
     get hasLie(): boolean {
@@ -283,19 +298,90 @@ export abstract class BasePetType implements IPetType {
     }
 
     showSpeechBubble(message: string, duration: number = 3000) {
+        this.clearSpeechTimer();
         this.speech.innerHTML = message;
         this.speech.style.display = 'block';
-        setTimeout(() => {
-            this.hideSpeechBubble();
+        const timer = setTimeout(() => {
+            if (this.speechTimer === timer) {
+                this.speechTimer = undefined;
+                this.speech.style.display = 'none';
+            }
         }, duration);
+        this.speechTimer = timer;
     }
 
     hideSpeechBubble() {
+        this.clearSpeechTimer();
         this.speech.style.display = 'none';
     }
 
+    private showWritingBubble() {
+        this.clearSpeechTimer();
+        this.speech.textContent = EDITOR_WRITING_LINE;
+        this.speech.style.display = 'block';
+    }
+
+    private abandonWritingNotice() {
+        if (this.currentStateEnum !== States.writingNotice) {
+            return;
+        }
+        this.holdState = undefined;
+        this.holdStateEnum = undefined;
+        this.hideSpeechBubble();
+    }
+
+    /**
+     * Editor text changed. Only 小黑狗 and 布丁狗 pause.
+     * Ball chase and friend chase keep going. A cursor chase is held
+     * and resumed. The bubble is only the fixed line.
+     */
+    noticeEditorWriting(): boolean {
+        if (
+            this.label !== PetType.blackDog &&
+            this.label !== PetType.puddingDog
+        ) {
+            return false;
+        }
+        if (
+            this.currentStateEnum === States.chase ||
+            this.currentStateEnum === States.chaseFriend
+        ) {
+            return false;
+        }
+        if (
+            this.hasFriend &&
+            this.friend?.isPlaying &&
+            this.isMoving &&
+            !isStateAboveGround(this.currentStateEnum)
+        ) {
+            return false;
+        }
+        if (this.currentState instanceof WritingNoticeState) {
+            this.currentState.idleCounter = 0;
+            this.showWritingBubble();
+            this.setAnimation('idle');
+            return true;
+        }
+        if (
+            this.currentStateEnum !== States.swipe ||
+            this.holdState === undefined ||
+            this.holdStateEnum === undefined
+        ) {
+            this.holdState = this.currentState;
+            this.holdStateEnum = this.currentStateEnum;
+        }
+        this.currentStateEnum = States.writingNotice;
+        this.currentState = resolveState(this.currentStateEnum, this);
+        this.showWritingBubble();
+        this.setAnimation('idle');
+        return true;
+    }
+
     swipe() {
-        if (this.currentStateEnum === States.swipe) {
+        if (
+            this.currentStateEnum === States.swipe ||
+            this.currentStateEnum === States.writingNotice
+        ) {
             return;
         }
         this.holdState = this.currentState;
@@ -338,6 +424,7 @@ export abstract class BasePetType implements IPetType {
     }
 
     chase(ballState: BallState, canvas: HTMLCanvasElement) {
+        this.abandonWritingNotice();
         this.currentStateEnum = States.chase;
         this.currentState = new ChaseState(this, ballState, canvas);
     }
@@ -389,6 +476,7 @@ export abstract class BasePetType implements IPetType {
                 this.friend?.isPlaying &&
                 !isStateAboveGround(this.currentStateEnum)
             ) {
+                this.abandonWritingNotice();
                 this.currentState = resolveState(States.chaseFriend, this);
                 this.currentStateEnum = States.chaseFriend;
                 return;
@@ -399,11 +487,13 @@ export abstract class BasePetType implements IPetType {
 
         var frameResult = this.currentState.nextFrame();
         if (frameResult === FrameResult.stateComplete) {
-            // A double-tap or hover wave holds the floor action and resumes it.
-            // Ball chase, friend chase, and a scripted swipe follow their own
-            // sequence instead of restoring that held action.
+            // A double-tap or hover wave, and the writing pause, hold the
+            // interrupted action and resume it. Ball chase and friend chase
+            // follow their own sequence instead of restoring that held action.
+            const leavingWriting =
+                this.currentStateEnum === States.writingNotice;
             if (
-                this.currentStateEnum === States.swipe &&
+                (this.currentStateEnum === States.swipe || leavingWriting) &&
                 this.holdState &&
                 this.holdStateEnum
             ) {
@@ -411,6 +501,9 @@ export abstract class BasePetType implements IPetType {
                 this.currentStateEnum = this.holdStateEnum;
                 this.holdState = undefined;
                 this.holdStateEnum = undefined;
+                if (leavingWriting) {
+                    this.hideSpeechBubble();
+                }
                 return;
             }
             this.holdState = undefined;

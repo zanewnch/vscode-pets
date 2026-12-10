@@ -41,6 +41,7 @@ export interface IPetType {
     isPlaying: boolean;
 
     showSpeechBubble(message: string, duration: number): void;
+    noticeEditorWriting(): boolean;
     remove(): void;
 }
 
@@ -99,6 +100,7 @@ export const enum States {
     chaseCursor = 'chase-cursor',
     standRight = 'stand-right',
     standLeft = 'stand-left',
+    writingNotice = 'writing-notice',
 }
 
 export enum FrameResult {
@@ -186,6 +188,8 @@ export function resolveState(state: string, pet: IPetType): IState {
             return new LandState(pet);
         case States.swipe:
             return new SwipeState(pet);
+        case States.writingNotice:
+            return new WritingNoticeState(pet);
         case States.idleWithBall:
             return new IdleWithBallState(pet);
         case States.chaseFriend:
@@ -276,6 +280,18 @@ export class SwipeState extends AbstractStaticState {
     spriteLabel = 'swipe';
     horizontalDirection = HorizontalDirection.natural;
     holdTime = 15;
+}
+
+/** The panel ticks every 100ms, so 30 ticks is about 3 seconds. */
+export const WRITING_NOTICE_FRAMES = 30;
+
+export const EDITOR_WRITING_LINE = '你在寫東西';
+
+export class WritingNoticeState extends AbstractStaticState {
+    label = States.writingNotice;
+    spriteLabel = 'idle';
+    horizontalDirection = HorizontalDirection.natural;
+    holdTime = WRITING_NOTICE_FRAMES - 1;
 }
 
 export class IdleWithBallState extends AbstractStaticState {

@@ -22,13 +22,21 @@ import {
 } from '../../common/types';
 import {
     BallState,
+    FrameResult,
+    HorizontalDirection,
+    IPetType,
+    IState,
     PetElementState,
     PetPanelState,
     States,
+    WRITING_NOTICE_FRAMES,
 } from '../../panel/states';
 import * as pets from '../../panel/pets';
 import { randomName } from '../../common/names';
-import { PetSpecification } from '../../extension/extension';
+import {
+    messageForEditorTextChange,
+    PetSpecification,
+} from '../../extension/extension';
 import { BlackDog, BLACK_DOG_NAMES } from '../../panel/pets/blackdog';
 import { Finley } from '../../panel/pets/finley';
 import { PuddingDog, PUDDING_DOG_NAMES } from '../../panel/pets/puddingdog';
@@ -737,6 +745,7 @@ suite('Exclusive Pets (Zane & Luna) Test Suite', () => {
             0,
             name,
         );
+        assert.ok(pet instanceof BlackDog || pet instanceof PuddingDog);
         return { pet, image, speech };
     }
 
@@ -1253,6 +1262,383 @@ suite('Exclusive Pets (Zane & Luna) Test Suite', () => {
         }
         assert.strictEqual(runtimeLabels['All Pets'], 'All Pets');
     });
+
+    class PausableCursorChase implements IState {
+        label = States.chaseCursor;
+        spriteLabel = 'run';
+        horizontalDirection = HorizontalDirection.right;
+        pet: IPetType;
+        steps = 0;
+
+        constructor(pet: IPetType) {
+            this.pet = pet;
+        }
+
+        nextFrame(): FrameResult {
+            this.steps += 1;
+            this.pet.positionLeft(this.pet.left + this.pet.speed);
+            return FrameResult.stateContinue;
+        }
+    }
+
+    function assertNoVitals(pet: IPetType) {
+        const stats = pet as unknown as {
+            飽食?: number;
+            精力?: number;
+            好感?: number;
+        };
+        assert.strictEqual(stats.飽食, undefined);
+        assert.strictEqual(stats.精力, undefined);
+        assert.strictEqual(stats.好感, undefined);
+    }
+
+    test('Pauses wandering on an edit, then returns to the same wander and greeting', () => {
+        const cases: [
+            PetType.blackDog | PetType.puddingDog,
+            PetColor,
+            string,
+            string,
+        ][] = [
+            [
+                PetType.blackDog,
+                PetColor.black,
+                'black',
+                'Woof! Exclusive companion for Zane and Luna! 🐾',
+            ],
+            [
+                PetType.puddingDog,
+                PetColor.yellow,
+                'yellow',
+                'Purin~ Exclusive companion for Zane and Luna! 🍮',
+            ],
+        ];
+        for (const [petType, color, colorName, greeting] of cases) {
+            const { pet, image, speech } = createExclusivePet(
+                petType,
+                color,
+                'Tester',
+            );
+            pet.recoverState({ currentStateEnum: States.walkRight });
+            const wandering = pet.currentState;
+            const left = pet.left;
+            assert.strictEqual(pet.noticeEditorWriting(), true);
+            assert.strictEqual(pet.currentStateEnum, States.writingNotice);
+            assert.ok(image.src.endsWith(`${colorName}_idle_8fps.gif`));
+            assert.strictEqual(speech.textContent, '你在寫東西');
+            assert.strictEqual(speech.style.display, 'block');
+            assert.strictEqual(pet.hello, greeting);
+            assert.strictEqual(pet.canSwipe, false);
+            assertNoVitals(pet);
+
+            pet.swipe();
+            assert.strictEqual(pet.currentStateEnum, States.writingNotice);
+            assert.strictEqual(speech.textContent, '你在寫東西');
+
+            for (let frame = 0; frame < WRITING_NOTICE_FRAMES - 1; frame++) {
+                pet.nextFrame();
+            }
+            assert.strictEqual(pet.currentStateEnum, States.writingNotice);
+            assert.strictEqual(pet.left, left);
+            assert.strictEqual(speech.textContent, '你在寫東西');
+
+            pet.nextFrame();
+            assert.strictEqual(pet.currentState, wandering);
+            assert.strictEqual(pet.currentStateEnum, States.walkRight);
+            assert.strictEqual(speech.style.display, 'none');
+            assert.strictEqual(pet.hello, greeting);
+            assertNoVitals(pet);
+            pet.nextFrame();
+            assert.ok(image.src.endsWith(`${colorName}_walk_8fps.gif`));
+            assert.ok(pet.left > left);
+        }
+    });
+
+    test('Another edit restarts the three seconds without changing the greeting', () => {
+        const { pet, speech } = createExclusivePet(
+            PetType.blackDog,
+            PetColor.black,
+            'Kuro',
+        );
+        pet.recoverState({ currentStateEnum: States.lie });
+        const lying = pet.currentState;
+        pet.noticeEditorWriting();
+        for (let frame = 0; frame < 20; frame++) {
+            pet.nextFrame();
+        }
+        assert.strictEqual(pet.currentStateEnum, States.writingNotice);
+        assert.strictEqual(pet.noticeEditorWriting(), true);
+        assert.strictEqual(speech.textContent, '你在寫東西');
+        for (let frame = 0; frame < WRITING_NOTICE_FRAMES - 1; frame++) {
+            pet.nextFrame();
+        }
+        assert.strictEqual(pet.currentStateEnum, States.writingNotice);
+        pet.nextFrame();
+        assert.strictEqual(pet.currentState, lying);
+        assert.strictEqual(
+            pet.hello,
+            'Woof! Exclusive companion for Zane and Luna! 🐾',
+        );
+    });
+
+    test('Ball chase and friend chase are not interrupted', () => {
+        const { pet, speech } = createExclusivePet(
+            PetType.puddingDog,
+            PetColor.yellow,
+            'Luna',
+        );
+        const canvas = document.createElement('canvas');
+        canvas.height = 400;
+        const ball = new BallState(400, 10, 0, 0);
+        pet.positionLeft(20);
+        pet.chase(ball, canvas);
+        const ballChase = pet.currentState;
+        const left = pet.left;
+        assert.strictEqual(pet.noticeEditorWriting(), false);
+        assert.strictEqual(pet.currentState, ballChase);
+        assert.strictEqual(pet.currentStateEnum, States.chase);
+        assert.notStrictEqual(speech.textContent, '你在寫東西');
+        pet.nextFrame();
+        assert.strictEqual(pet.currentStateEnum, States.chase);
+        assert.ok(pet.left > left);
+
+        const chaser = createExclusivePet(
+            PetType.blackDog,
+            PetColor.black,
+            'Zane',
+        );
+        const friend = createExclusivePet(
+            PetType.blackDog,
+            PetColor.black,
+            'Shadow',
+        ).pet;
+        friend.positionLeft(200);
+        friend.recoverState({ currentStateEnum: States.runRight });
+        assert.ok(chaser.pet.makeFriendsWith(friend));
+        chaser.pet.nextFrame();
+        assert.strictEqual(chaser.pet.currentStateEnum, States.chaseFriend);
+        const friendChase = chaser.pet.currentState;
+        assert.strictEqual(chaser.pet.noticeEditorWriting(), false);
+        assert.strictEqual(chaser.pet.currentState, friendChase);
+        assert.notStrictEqual(chaser.speech.textContent, '你在寫東西');
+        chaser.pet.nextFrame();
+        assert.strictEqual(chaser.pet.currentStateEnum, States.chaseFriend);
+    });
+
+    test('A cursor chase pauses, then the same chase continues', () => {
+        const { pet, image, speech } = createExclusivePet(
+            PetType.blackDog,
+            PetColor.black,
+            'Mochi',
+        );
+        const cursorChase = new PausableCursorChase(pet);
+        pet.currentState = cursorChase;
+        pet.currentStateEnum = States.chaseCursor;
+        const left = pet.left;
+        assert.strictEqual(pet.noticeEditorWriting(), true);
+        assert.ok(image.src.endsWith('black_idle_8fps.gif'));
+        assert.strictEqual(speech.textContent, '你在寫東西');
+        for (let frame = 0; frame < WRITING_NOTICE_FRAMES; frame++) {
+            pet.nextFrame();
+        }
+        assert.strictEqual(cursorChase.steps, 0);
+        assert.strictEqual(pet.left, left);
+        assert.strictEqual(pet.currentState, cursorChase);
+        assert.strictEqual(pet.currentStateEnum, States.chaseCursor);
+        assert.strictEqual(speech.style.display, 'none');
+        pet.nextFrame();
+        assert.strictEqual(cursorChase.steps, 1);
+        assert.ok(pet.left > left);
+        assert.ok(image.src.endsWith('black_run_8fps.gif'));
+        assert.strictEqual(
+            pet.hello,
+            'Woof! Exclusive companion for Zane and Luna! 🐾',
+        );
+    });
+
+    test('A thrown ball or a friend who starts running takes over the pause', () => {
+        const { pet, speech } = createExclusivePet(
+            PetType.puddingDog,
+            PetColor.yellow,
+            'Purin',
+        );
+        pet.recoverState({ currentStateEnum: States.walkLeft });
+        pet.noticeEditorWriting();
+        const canvas = document.createElement('canvas');
+        canvas.height = 400;
+        pet.chase(new BallState(400, 10, 0, 0), canvas);
+        assert.strictEqual(pet.currentStateEnum, States.chase);
+        assert.strictEqual(pet.holdState, undefined);
+        assert.strictEqual(speech.style.display, 'none');
+
+        const paused = createExclusivePet(
+            PetType.blackDog,
+            PetColor.black,
+            'Kuro',
+        );
+        paused.pet.recoverState({ currentStateEnum: States.sitIdle });
+        paused.pet.noticeEditorWriting();
+        const friend = createExclusivePet(
+            PetType.puddingDog,
+            PetColor.yellow,
+            'Caramel',
+        ).pet;
+        friend.recoverState({ currentStateEnum: States.runLeft });
+        assert.ok(paused.pet.makeFriendsWith(friend));
+        paused.pet.nextFrame();
+        assert.strictEqual(paused.pet.currentStateEnum, States.chaseFriend);
+        assert.strictEqual(paused.pet.holdState, undefined);
+        assert.strictEqual(paused.speech.style.display, 'none');
+    });
+
+    test('Other pets ignore the edit', () => {
+        const image = document.createElement('img');
+        const speech = document.createElement('div');
+        const cat = pets.createPet(
+            PetType.cat,
+            image,
+            document.createElement('div'),
+            speech,
+            PetSize.medium,
+            10,
+            0,
+            'testPet',
+            0,
+            'Jerry',
+        );
+        assert.ok(cat instanceof Cat);
+        cat.recoverState({ currentStateEnum: States.walkRight });
+        const walking = cat.currentState;
+        assert.strictEqual(cat.noticeEditorWriting(), false);
+        assert.strictEqual(cat.currentState, walking);
+        assert.notStrictEqual(speech.textContent, '你在寫東西');
+    });
+
+    test('The panel message pauses the dogs and leaves roll call greetings', () => {
+        const mockState = new MockState();
+        panel.allPets.reset();
+        panel.petPanelApp(
+            'https://test.com',
+            Theme.none,
+            ColorThemeKind.dark,
+            PetColor.black,
+            PetSize.medium,
+            PetType.blackDog,
+            false,
+            false,
+            mockState,
+        );
+        const catImage = document.createElement('img');
+        const catSpeech = document.createElement('div');
+        const cat = pets.createPet(
+            PetType.cat,
+            catImage,
+            document.createElement('div'),
+            catSpeech,
+            PetSize.medium,
+            10,
+            0,
+            'testPet',
+            0,
+            'Jerry',
+        );
+        assert.ok(cat instanceof Cat);
+        panel.allPets.push(
+            new pets.PetElement(
+                catImage,
+                document.createElement('div'),
+                catSpeech,
+                cat,
+                PetColor.brown,
+                PetType.cat,
+            ),
+        );
+        const puddingImage = document.createElement('img');
+        const puddingSpeech = document.createElement('div');
+        const pudding = pets.createPet(
+            PetType.puddingDog,
+            puddingImage,
+            document.createElement('div'),
+            puddingSpeech,
+            PetSize.medium,
+            30,
+            0,
+            path.join(extensionRoot, 'media', 'pudding-dog', 'yellow'),
+            0,
+            'Luna',
+        );
+        assert.ok(pudding instanceof PuddingDog);
+        panel.allPets.push(
+            new pets.PetElement(
+                puddingImage,
+                document.createElement('div'),
+                puddingSpeech,
+                pudding,
+                PetColor.yellow,
+                PetType.puddingDog,
+            ),
+        );
+        const dog = panel.allPets.pets.find(
+            (pet) => pet.type === PetType.blackDog,
+        );
+        assert.ok(dog);
+        assert.ok(dog.pet instanceof BlackDog);
+        dog.pet.recoverState({ currentStateEnum: States.walkRight });
+        const wandering = dog.pet.currentState;
+        cat.recoverState({ currentStateEnum: States.runRight });
+        window.dispatchEvent(
+            new window.MessageEvent('message', {
+                data: {
+                    command: 'editor-text-changed',
+                    text: 'C:\\secret\\notes.ts boom',
+                },
+            }),
+        );
+        assert.strictEqual(dog.pet.currentStateEnum, States.writingNotice);
+        assert.strictEqual(dog.speech.textContent, '你在寫東西');
+        assert.strictEqual(pudding.currentStateEnum, States.writingNotice);
+        assert.strictEqual(puddingSpeech.textContent, '你在寫東西');
+        assert.strictEqual(cat.currentStateEnum, States.runRight);
+        assert.notStrictEqual(catSpeech.textContent, '你在寫東西');
+        for (let frame = 0; frame < WRITING_NOTICE_FRAMES; frame++) {
+            dog.pet.nextFrame();
+            pudding.nextFrame();
+        }
+        assert.strictEqual(dog.pet.currentState, wandering);
+        assert.strictEqual(dog.speech.style.display, 'none');
+        assert.strictEqual(
+            dog.pet.hello,
+            'Woof! Exclusive companion for Zane and Luna! 🐾',
+        );
+        assert.strictEqual(
+            pudding.hello,
+            'Purin~ Exclusive companion for Zane and Luna! 🍮',
+        );
+        window.dispatchEvent(
+            new window.MessageEvent('message', {
+                data: { command: 'roll-call' },
+            }),
+        );
+        const infos = mockState
+            .getMessages()
+            .filter((message) => message.command === 'info')
+            .map((message) => message.text);
+        assert.ok(
+            infos.some((text) =>
+                text.includes(
+                    'Woof! Exclusive companion for Zane and Luna! 🐾',
+                ),
+            ),
+        );
+        assert.ok(
+            infos.some((text) =>
+                text.includes(
+                    'Purin~ Exclusive companion for Zane and Luna! 🍮',
+                ),
+            ),
+        );
+        assert.ok(infos.every((text) => !text.includes('你在寫東西')));
+        assert.ok(infos.every((text) => !text.includes('secret')));
+    });
 });
 
 suite('Pet State Recovery Test Suite', () => {
@@ -1397,6 +1783,81 @@ suite('Change Theme Test Suite', () => {
                 .getConfiguration('vscode-pets')
                 .get<Theme>('theme'),
             Theme.forest,
+        );
+    });
+});
+
+suite('Editor Text Change Test Suite', () => {
+    suiteSetup(async () => {
+        await vscode.extensions
+            .getExtension('tonybaloney.vscode-pets')
+            ?.activate();
+    });
+
+    test('An open editor edit becomes a command with no document text', async () => {
+        const doc = await vscode.workspace.openTextDocument({
+            content: 'hello',
+            language: 'plaintext',
+        });
+        const editor = await vscode.window.showTextDocument(doc);
+        let captured: vscode.TextDocumentChangeEvent | undefined;
+        const subscription = vscode.workspace.onDidChangeTextDocument(
+            (event) => {
+                if (event.document === doc && event.contentChanges.length > 0) {
+                    captured = event;
+                }
+            },
+        );
+        const typed = 'typed-secret-token';
+        await editor.edit((builder) => {
+            builder.insert(new vscode.Position(0, 0), typed);
+        });
+        subscription.dispose();
+        assert.ok(captured);
+        const message = messageForEditorTextChange(captured);
+        assert.deepStrictEqual(message, {
+            command: 'editor-text-changed',
+        });
+        const encoded = JSON.stringify(message);
+        assert.strictEqual(encoded.includes(typed), false);
+        assert.strictEqual(encoded.includes('hello'), false);
+        assert.strictEqual(encoded.includes(doc.uri.toString()), false);
+    });
+
+    test('Hidden documents and empty edits do not notify the panel', async () => {
+        const hidden = await vscode.workspace.openTextDocument({
+            content: 'hidden-file-name.ts',
+        });
+        await vscode.commands.executeCommand(
+            'workbench.action.closeAllEditors',
+        );
+        let hiddenEvent: vscode.TextDocumentChangeEvent | undefined;
+        const subscription = vscode.workspace.onDidChangeTextDocument(
+            (event) => {
+                if (event.document === hidden) {
+                    hiddenEvent = event;
+                }
+            },
+        );
+        const edit = new vscode.WorkspaceEdit();
+        edit.insert(hidden.uri, new vscode.Position(0, 0), 'z');
+        await vscode.workspace.applyEdit(edit);
+        subscription.dispose();
+        assert.ok(hiddenEvent);
+        assert.strictEqual(
+            vscode.window.visibleTextEditors.some(
+                (editor) => editor.document === hidden,
+            ),
+            false,
+        );
+        assert.strictEqual(messageForEditorTextChange(hiddenEvent), undefined);
+        assert.strictEqual(
+            messageForEditorTextChange({
+                document: hidden,
+                contentChanges: [],
+                reason: undefined,
+            } as unknown as vscode.TextDocumentChangeEvent),
+            undefined,
         );
     });
 });
