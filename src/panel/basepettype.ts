@@ -277,11 +277,7 @@ export abstract class BasePetType implements IPetType {
     }
 
     get canChase() {
-        return (
-            this.currentStateEnum !== States.writingNotice &&
-            !isStateAboveGround(this.currentStateEnum) &&
-            this.isMoving
-        );
+        return !isStateAboveGround(this.currentStateEnum) && this.isMoving;
     }
 
     private clearSpeechTimer() {
@@ -298,6 +294,10 @@ export abstract class BasePetType implements IPetType {
     }
 
     showSpeechBubble(message: string, duration: number = 3000) {
+        if (this.currentStateEnum === States.writingNotice) {
+            this.showWritingBubble();
+            return;
+        }
         this.clearSpeechTimer();
         this.speech.innerHTML = message;
         this.speech.style.display = 'block';
@@ -586,7 +586,8 @@ export abstract class BasePetType implements IPetType {
             this.currentStateEnum === States.chase ||
             this.currentStateEnum === States.chaseFriend ||
             this.currentStateEnum === States.swipe ||
-            this.currentStateEnum === States.chaseCursor
+            this.currentStateEnum === States.chaseCursor ||
+            this.currentStateEnum === States.writingNotice
         ) {
             return;
         }
