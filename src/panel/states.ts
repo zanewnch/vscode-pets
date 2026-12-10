@@ -72,6 +72,9 @@ export class PetElementState {
 export class PetPanelState {
     petStates: Array<PetElementState> | undefined;
     petCounter: number | undefined;
+    /** Absolute time the one focus timer ends. Missing or 0 means it is not running. */
+    focusEndsAt?: number;
+    focusSnack?: boolean;
 }
 
 export enum HorizontalDirection {

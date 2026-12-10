@@ -17,6 +17,7 @@ import {
     EDITOR_WRITING_LINE,
     getPointerClientX,
 } from './states';
+import { isFollowQueueOn } from './dyber';
 import { floorSurface, LEDGE, mayStandOnLedge } from './ledge';
 
 export class InvalidStateError extends Error {
@@ -160,6 +161,26 @@ export abstract class BasePetType implements IPetType {
 
     get width(): number {
         return this.el.width;
+    }
+
+    /** Size-based width. The image width is 0 until the GIF loads. */
+    get footprint(): number {
+        return this.calculateSpriteWidth(this._size);
+    }
+
+    get facingLeft(): boolean {
+        return this.el.style.transform === 'scaleX(-1)';
+    }
+
+    showQueuedSprite(moving: boolean, facingLeft: boolean): string {
+        if (facingLeft) {
+            this.faceLeft();
+        } else {
+            this.faceRight();
+        }
+        const sprite = moving ? 'walk' : 'idle';
+        this.setAnimation(sprite);
+        return sprite;
     }
 
     get floor(): number {
@@ -468,6 +489,7 @@ export abstract class BasePetType implements IPetType {
 
         // What's my buddy doing?
         if (
+            !this.blocksFriendChase() &&
             this.hasFriend &&
             this.currentStateEnum !== States.chaseFriend &&
             this.isMoving
@@ -578,8 +600,30 @@ export abstract class BasePetType implements IPetType {
         return options[idx];
     }
 
+    protected blocksCursorChase(): boolean {
+        return false;
+    }
+
+    protected blocksFriendChase(): boolean {
+        return isFollowQueueOn();
+    }
+
+    /** Leave a chase or wander and stand in an existing floor state. */
+    protected beginFloorState(state: States): void {
+        this.wanderState = undefined;
+        this.wanderStateEnum = undefined;
+        this.holdState = undefined;
+        this.holdStateEnum = undefined;
+        this.currentStateEnum = state;
+        this.currentState = resolveState(state, this);
+    }
+
     private maybeStartCursorChase() {
-        if (getPointerClientX() === undefined || !this.canChase) {
+        if (
+            getPointerClientX() === undefined ||
+            !this.canChase ||
+            this.blocksCursorChase()
+        ) {
             return;
         }
         if (

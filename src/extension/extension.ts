@@ -320,6 +320,74 @@ function getPetPanel(): IPetPanel | undefined {
     }
 }
 
+let extensionUri: vscode.Uri | undefined;
+
+function readDyberSettings(): {
+    followQueue: boolean;
+    soundEnabled: boolean;
+    soundVolume: number;
+    soundFeed: string;
+    soundFocus: string;
+} {
+    const config = vscode.workspace.getConfiguration('vscode-pets');
+    return {
+        followQueue: config.get<boolean>('followQueue', false),
+        soundEnabled: config.get<boolean>('soundEnabled', false),
+        soundVolume: config.get<number>('soundVolume', 50),
+        soundFeed: config.get<string>('soundFeed', '') ?? '',
+        soundFocus: config.get<string>('soundFocus', '') ?? '',
+    };
+}
+
+async function soundWebviewUri(
+    webview: vscode.Webview,
+    filePath: string,
+): Promise<{ uri: string; root?: vscode.Uri }> {
+    const trimmed = filePath.trim();
+    if (!trimmed) {
+        return { uri: '' };
+    }
+    const file = vscode.Uri.file(trimmed);
+    try {
+        await vscode.workspace.fs.stat(file);
+    } catch {
+        return { uri: '' };
+    }
+    return {
+        uri: webview.asWebviewUri(file).toString(),
+        root: vscode.Uri.joinPath(file, '..'),
+    };
+}
+
+async function pushDyberConfig(): Promise<void> {
+    const webview = getWebview();
+    if (!webview || !extensionUri) {
+        return;
+    }
+    const settings = readDyberSettings();
+    const feed = await soundWebviewUri(webview, settings.soundFeed);
+    const focusSound = await soundWebviewUri(webview, settings.soundFocus);
+    const roots = [vscode.Uri.joinPath(extensionUri, 'media')];
+    if (feed.root) {
+        roots.push(feed.root);
+    }
+    if (focusSound.root) {
+        roots.push(focusSound.root);
+    }
+    webview.options = {
+        enableScripts: true,
+        localResourceRoots: roots,
+    };
+    void webview.postMessage({
+        command: 'dyber-config',
+        followQueue: settings.followQueue,
+        soundEnabled: settings.soundEnabled,
+        soundVolume: settings.soundVolume,
+        feedUrl: feed.uri,
+        focusUrl: focusSound.uri,
+    });
+}
+
 function getWebview(): vscode.Webview | undefined {
     if (
         getConfigurationPosition() === ExtPosition.explorer &&
@@ -331,7 +399,22 @@ function getWebview(): vscode.Webview | undefined {
     }
 }
 
+function postToPets(message: Record<string, unknown>): boolean {
+    let webview: vscode.Webview | undefined;
+    try {
+        webview = getWebview();
+    } catch {
+        webview = undefined;
+    }
+    if (!webview) {
+        return false;
+    }
+    void webview.postMessage(message);
+    return true;
+}
+
 export function activate(context: vscode.ExtensionContext) {
+    extensionUri = context.extensionUri;
     context.subscriptions.push(
         vscode.commands.registerCommand('vscode-pets.start', async () => {
             if (
@@ -450,6 +533,129 @@ export function activate(context: vscode.ExtensionContext) {
                 await createPetPlayground(context);
             }
         }),
+    );
+
+    context.subscriptions.push(
+        vscode.commands.registerCommand('vscode-pets.start-focus', async () => {
+            const picked = await vscode.window.showQuickPick(
+                [
+                    { label: vscode.l10n.t('1 minute'), durationMs: 60_000 },
+                    {
+                        label: vscode.l10n.t('5 minutes'),
+                        durationMs: 5 * 60_000,
+                    },
+                    {
+                        label: vscode.l10n.t('25 minutes'),
+                        durationMs: 25 * 60_000,
+                    },
+                ],
+                {
+                    placeHolder: vscode.l10n.t(
+                        'How long should the dogs focus?',
+                    ),
+                },
+            );
+            if (!picked) {
+                return;
+            }
+            if (
+                !postToPets({
+                    command: 'start-focus',
+                    durationMs: picked.durationMs,
+                })
+            ) {
+                await vscode.window.showInformationMessage(
+                    vscode.l10n.t('Open the pets panel first.'),
+                );
+            }
+        }),
+    );
+
+    context.subscriptions.push(
+        vscode.commands.registerCommand(
+            'vscode-pets.cancel-focus',
+            async () => {
+                if (!postToPets({ command: 'cancel-focus' })) {
+                    await vscode.window.showInformationMessage(
+                        vscode.l10n.t('Open the pets panel first.'),
+                    );
+                }
+            },
+        ),
+    );
+
+    context.subscriptions.push(
+        vscode.commands.registerCommand('vscode-pets.feed-snack', async () => {
+            if (!postToPets({ command: 'feed-snack' })) {
+                await vscode.window.showInformationMessage(
+                    vscode.l10n.t('Open the pets panel first.'),
+                );
+            }
+        }),
+    );
+
+    context.subscriptions.push(
+        vscode.commands.registerCommand(
+            'vscode-pets.set-dog-vital',
+            async () => {
+                const stat = await vscode.window.showQuickPick(
+                    [
+                        { label: '飽食', stat: 'satiety' },
+                        { label: '好感', stat: 'affection' },
+                    ],
+                    {
+                        placeHolder: vscode.l10n.t('Which number?'),
+                    },
+                );
+                if (!stat) {
+                    return;
+                }
+                const raw = await vscode.window.showInputBox({
+                    prompt: vscode.l10n.t('Enter a whole number from 0 to 100'),
+                    value: '50',
+                });
+                if (raw === undefined) {
+                    return;
+                }
+                const value = Number(raw);
+                if (!Number.isFinite(value)) {
+                    return;
+                }
+                if (
+                    !postToPets({
+                        command: 'set-vital',
+                        stat: stat.stat,
+                        value,
+                    })
+                ) {
+                    await vscode.window.showInformationMessage(
+                        vscode.l10n.t('Open the pets panel first.'),
+                    );
+                }
+            },
+        ),
+    );
+
+    context.subscriptions.push(
+        vscode.commands.registerCommand(
+            'vscode-pets.toggle-follow-queue',
+            async () => {
+                const config = vscode.workspace.getConfiguration('vscode-pets');
+                const next = !config.get<boolean>('followQueue', false);
+                await config.update(
+                    'followQueue',
+                    next,
+                    vscode.ConfigurationTarget.Global,
+                );
+                await vscode.window.showInformationMessage(
+                    vscode.l10n.t(
+                        next
+                            ? 'Pets line up behind the first pet.'
+                            : 'Pets wander on their own again.',
+                    ),
+                );
+            },
+        ),
     );
 
     context.subscriptions.push(
@@ -840,6 +1046,16 @@ export function activate(context: vscode.ExtensionContext) {
                 if (e.affectsConfiguration('vscode-pets.disableEffects')) {
                     updatePanelDisableEffects();
                 }
+
+                if (
+                    e.affectsConfiguration('vscode-pets.followQueue') ||
+                    e.affectsConfiguration('vscode-pets.soundEnabled') ||
+                    e.affectsConfiguration('vscode-pets.soundVolume') ||
+                    e.affectsConfiguration('vscode-pets.soundFeed') ||
+                    e.affectsConfiguration('vscode-pets.soundFocus')
+                ) {
+                    void pushDyberConfig();
+                }
             },
         ),
     );
@@ -1116,7 +1332,7 @@ class PetWebviewContainer implements IPetPanel {
                 } 'nonce-${nonce}'; img-src ${
                     webview.cspSource
                 } https:; script-src 'nonce-${nonce}';
-                font-src ${webview.cspSource};">
+                font-src ${webview.cspSource}; media-src ${webview.cspSource};">
 				<meta name="viewport" content="width=device-width, initial-scale=1.0">
 				<link href="${stylesResetUri}" rel="stylesheet" nonce="${nonce}">
 				<link href="${stylesMainUri}" rel="stylesheet" nonce="${nonce}">
@@ -1170,6 +1386,9 @@ function handleWebviewMessage(message: WebviewMessage) {
             return;
         case 'info':
             void vscode.window.showInformationMessage(message.text);
+            return;
+        case 'panel-ready':
+            void pushDyberConfig();
             return;
     }
 }
@@ -1286,6 +1505,12 @@ class PetPanel extends PetWebviewContainer implements IPetPanel {
 
         this._panel = panel;
 
+        this._panel.webview.onDidReceiveMessage(
+            handleWebviewMessage,
+            null,
+            this._disposables,
+        );
+
         // Set the webview's initial html content
         this._update();
 
@@ -1298,13 +1523,6 @@ class PetPanel extends PetWebviewContainer implements IPetPanel {
             () => {
                 this.update();
             },
-            null,
-            this._disposables,
-        );
-
-        // Handle messages from the webview
-        this._panel.webview.onDidReceiveMessage(
-            handleWebviewMessage,
             null,
             this._disposables,
         );
@@ -1348,13 +1566,12 @@ class PetWebviewViewProvider extends PetWebviewContainer {
         this._webviewView = webviewView;
 
         webviewView.webview.options = getWebviewOptions(this._extensionUri);
-        webviewView.webview.html = this._getHtmlForWebview(webviewView.webview);
-
         webviewView.webview.onDidReceiveMessage(
             handleWebviewMessage,
             null,
             this._disposables,
         );
+        webviewView.webview.html = this._getHtmlForWebview(webviewView.webview);
     }
 
     public tick() {
