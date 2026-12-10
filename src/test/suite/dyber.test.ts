@@ -16,6 +16,7 @@ import {
     ChaseCursorState,
     ChaseFriendState,
     ChaseState,
+    EDITOR_WRITING_LINE,
     States,
     setPointerClientX,
 } from '../../panel/states';
@@ -333,6 +334,17 @@ suite('DyberPet slice', () => {
         assert.ok(messages.some((message) => message.text === '沒有點心'));
         dog.vitals.grantSatiety(1_000);
         assert.strictEqual(dog.vitals.satiety, 100);
+    });
+
+    test('a writing pause keeps its line while focus is running', () => {
+        const { pet, speech } = createDog(PetType.puddingDog, 'Writer');
+        startFocus(60_000, 0);
+        pet.nextFrame();
+        assert.strictEqual(pet.currentStateEnum, States.sitIdle);
+        assert.strictEqual(pet.noticeEditorWriting(), true);
+        pet.nextFrame();
+        assert.strictEqual(pet.currentStateEnum, States.writingNotice);
+        assert.strictEqual(speech.textContent, EDITOR_WRITING_LINE);
     });
 
     test('sound stays off until the user turns it on and names a file', () => {

@@ -582,7 +582,8 @@ export function stepPets(now = Date.now()): boolean {
 }
 
 function linesUp(pet: IPetType): boolean {
-    if ((pet as BasePetType).currentStateEnum === States.chase) {
+    const state = (pet as BasePetType).currentStateEnum;
+    if (state === States.chase || state === States.writingNotice) {
         return false;
     }
     return !holdsFocusPose(pet);

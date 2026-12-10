@@ -356,14 +356,15 @@ export abstract class VitalsPet extends BasePetType {
     }
 }
 
-/** Dogs in focus stand still, unless a ball or friend chase already owns them. */
+/** Dogs in focus stand still, unless a chase or the writing pause already owns them. */
 export function holdsFocusPose(pet: IPetType): boolean {
     if (!isFocusRunning() || !(pet instanceof VitalsPet)) {
         return false;
     }
     if (
         pet.currentStateEnum === States.chase ||
-        pet.currentStateEnum === States.chaseFriend
+        pet.currentStateEnum === States.chaseFriend ||
+        pet.currentStateEnum === States.writingNotice
     ) {
         return false;
     }
