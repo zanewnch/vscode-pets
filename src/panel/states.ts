@@ -465,6 +465,32 @@ function compassStep(compass: CursorCompass): { x: number; y: number } {
     return { x, y };
 }
 
+function limitAxis(step: number, toward: number): number {
+    if (toward === 0 || Math.sign(step) !== Math.sign(toward)) {
+        return 0;
+    }
+    return Math.min(Math.abs(step), Math.abs(toward)) * Math.sign(toward);
+}
+
+/**
+ * Compass step toward the pointer, shortened so a speed of a few pixels
+ * cannot jump past a pointer that moved less than that.
+ * diffX > 0 means the pointer is to the left, so left must decrease.
+ * diffY > 0 means the pointer is above, so bottom must increase.
+ */
+function approachStep(
+    diffX: number,
+    diffY: number,
+    speed: number,
+    compass: CursorCompass,
+): { x: number; y: number } {
+    const unit = compassStep(compass);
+    return {
+        x: limitAxis(unit.x * speed, -diffX),
+        y: limitAxis(unit.y * speed, diffY),
+    };
+}
+
 function clamp(value: number, min: number, max: number): number {
     return Math.min(Math.max(value, min), max);
 }
@@ -535,17 +561,15 @@ export class ChaseCursorState implements IState {
         const beside = Math.hypot(diffX, diffY) <= CURSOR_BESIDE_PX;
         const bounds = panelBounds(this.pet);
         const compass = chaseCompass(diffX, diffY);
-        const step = compass ? compassStep(compass) : undefined;
+        const step = compass
+            ? approachStep(diffX, diffY, this.pet.speed, compass)
+            : undefined;
         const nextLeft = step
-            ? clamp(
-                  this.pet.left + step.x * this.pet.speed,
-                  bounds.minLeft,
-                  bounds.maxLeft,
-              )
+            ? clamp(this.pet.left + step.x, bounds.minLeft, bounds.maxLeft)
             : this.pet.left;
         const nextBottom = step
             ? clamp(
-                  this.pet.bottom + step.y * this.pet.speed,
+                  this.pet.bottom + step.y,
                   bounds.minBottom,
                   bounds.maxBottom,
               )

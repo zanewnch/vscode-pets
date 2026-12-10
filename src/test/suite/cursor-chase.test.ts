@@ -313,6 +313,76 @@ suite('Cursor chase oneko motions', () => {
         assert.notStrictEqual(leader.pet.currentStateEnum, States.chaseFriend);
     });
 
+    test('Follows a slower pointer without leaping past it', () => {
+        const horizontal = createPet(PetType.blackDog, PetColor.black, 'Kuro');
+        horizontal.pet.positionLeft(200);
+        horizontal.pet.positionBottom(120);
+        pointAt(200, 120);
+        horizontal.pet.nextFrame();
+        let cursorX = 200;
+        for (let frame = 0; frame < 24; frame++) {
+            cursorX += 1;
+            pointAt(cursorX, 120);
+            const before = horizontal.pet.left;
+            horizontal.pet.nextFrame();
+            assert.strictEqual(horizontal.pet.currentState.spriteLabel, 'run');
+            assert.ok(horizontal.pet.left >= before);
+            assert.ok(
+                horizontal.pet.left <= cursorX,
+                `left ${horizontal.pet.left} passed cursor ${cursorX}`,
+            );
+        }
+        assert.strictEqual(horizontal.pet.left, cursorX);
+        assert.strictEqual(horizontal.pet.bottom, 120);
+        assert.strictEqual(horizontal.image.style.transform, 'scaleX(1)');
+        horizontal.pet.nextFrame();
+        assert.strictEqual(horizontal.pet.currentState.spriteLabel, 'lie');
+
+        const vertical = createPet(PetType.blackDog, PetColor.black, 'Nero');
+        vertical.pet.positionLeft(200);
+        vertical.pet.positionBottom(120);
+        pointAt(200, 120);
+        vertical.pet.nextFrame();
+        let cursorY = 120;
+        for (let frame = 0; frame < 24; frame++) {
+            cursorY += 1;
+            pointAt(200, cursorY);
+            const before = vertical.pet.bottom;
+            vertical.pet.nextFrame();
+            assert.strictEqual(vertical.pet.currentState.spriteLabel, 'run');
+            assert.ok(vertical.pet.bottom >= before);
+            assert.ok(
+                vertical.pet.bottom <= cursorY,
+                `bottom ${vertical.pet.bottom} passed cursor ${cursorY}`,
+            );
+            assert.strictEqual(vertical.pet.left, 200);
+        }
+        assert.strictEqual(vertical.pet.bottom, cursorY);
+        vertical.pet.nextFrame();
+        assert.strictEqual(vertical.pet.currentState.spriteLabel, 'lie');
+
+        const diagonal = createPet(PetType.blackDog, PetColor.black, 'Dia');
+        diagonal.pet.positionLeft(200);
+        diagonal.pet.positionBottom(120);
+        pointAt(202, 122);
+        diagonal.pet.nextFrame();
+        assert.ok(diagonal.pet.left > 200);
+        assert.ok(diagonal.pet.left <= 202);
+        assert.ok(diagonal.pet.bottom > 120);
+        assert.ok(diagonal.pet.bottom <= 122);
+        let cursorDiag = 202;
+        for (let frame = 0; frame < 8; frame++) {
+            cursorDiag += 1;
+            pointAt(cursorDiag, cursorDiag - 80);
+            diagonal.pet.nextFrame();
+            assert.strictEqual(diagonal.pet.currentState.spriteLabel, 'run');
+            assert.ok(diagonal.pet.left <= cursorDiag);
+            assert.ok(diagonal.pet.bottom <= cursorDiag - 80);
+        }
+        assert.strictEqual(diagonal.pet.left, cursorDiag);
+        assert.strictEqual(diagonal.pet.bottom, cursorDiag - 80);
+    });
+
     test('Keeps running while the pointer is still moving', () => {
         const { pet } = createPet(PetType.blackDog, PetColor.black, 'Kuro');
         pet.positionLeft(200);
