@@ -276,7 +276,11 @@ export abstract class BasePetType implements IPetType {
     }
 
     recoverState(state: PetInstanceState) {
-        this._onLedge = state.onLedge === true;
+        // Older saves have no flag. considerLedge already kept a cat,
+        // totoro, or squirrel that was standing on the ledge.
+        if (state.onLedge === true) {
+            this._onLedge = true;
+        }
         // Pet may not have the recovered state in its sequence, leading to an invalid state
         const recoveredStateEnum =
             state.currentStateEnum ?? this.sequence.startingState;

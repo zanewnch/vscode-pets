@@ -361,6 +361,70 @@ suite('VPet care', () => {
         assert.strictEqual(sick.pet.vitals.energy, VITAL_START);
     });
 
+    test('reload keeps a cat on the ledge when the save has no flag', () => {
+        const image = document.createElement('img') as HTMLImageElement;
+        const cat = pets.createPet(
+            PetType.cat,
+            image,
+            document.createElement('div'),
+            document.createElement('div'),
+            PetSize.small,
+            100,
+            LEDGE.bottom,
+            'media/cat/brown',
+            0,
+            'Whiskers',
+        );
+        cat.considerLedge(false);
+        assert.strictEqual(cat.isOnLedge, true);
+        cat.recoverState({ currentStateEnum: States.sitIdle });
+        assert.strictEqual(cat.isOnLedge, true);
+        assert.strictEqual(cat.bottom, LEDGE.bottom);
+    });
+
+    test('a reload counts hidden 口渴 and 健康, and health waits for the low band', () => {
+        const start = 5_000_000;
+        const { pet } = createDog();
+        pet.vitals.restore(
+            {
+                satiety: 10,
+                energy: 70,
+                affection: 15,
+                thirst: 40,
+                health: 90,
+                money: 3,
+                level: 2,
+                vitalsUpdatedAt: start,
+            },
+            start + 2 * SATIETY_MS_PER_POINT,
+        );
+        assert.strictEqual(pet.vitals.satiety, 8);
+        assert.strictEqual(pet.vitals.thirst, 42);
+        assert.strictEqual(pet.vitals.health, 88);
+        assert.strictEqual(pet.vitals.energy, 70);
+        assert.strictEqual(pet.vitals.affection, 15);
+        assert.strictEqual(pet.vitals.money, 3);
+        assert.strictEqual(pet.vitals.level, 2);
+
+        const crossing = createDog();
+        crossing.pet.vitals.satiety = 50;
+        crossing.pet.vitals.health = 100;
+        crossing.pet.vitals.advance(40 * SATIETY_MS_PER_POINT, 'idle', 0);
+        assert.strictEqual(crossing.pet.vitals.satiety, 10);
+        // 31 minutes to reach 19, then 9 minutes ill.
+        assert.strictEqual(crossing.pet.vitals.health, 91);
+
+        const edge = createDog();
+        edge.pet.vitals.satiety = SATIETY_LOW;
+        edge.pet.vitals.health = 100;
+        edge.pet.vitals.advance(SATIETY_MS_PER_POINT, 'idle', 0);
+        assert.strictEqual(edge.pet.vitals.satiety, SATIETY_LOW - 1);
+        assert.strictEqual(edge.pet.vitals.health, 100);
+        edge.pet.vitals.advance(SATIETY_MS_PER_POINT, 'idle', 0);
+        assert.strictEqual(edge.pet.vitals.satiety, SATIETY_LOW - 2);
+        assert.strictEqual(edge.pet.vitals.health, 99);
+    });
+
     test('other pets do not gain these numbers', () => {
         const image = document.createElement('img') as HTMLImageElement;
         const cat = pets.createPet(
