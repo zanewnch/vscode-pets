@@ -1490,6 +1490,72 @@ suite('Exclusive Pets (Zane & Luna) Test Suite', () => {
         assert.strictEqual(paused.speech.style.display, 'none');
     });
 
+    test('A ball thrown during the pause still reaches the dog', () => {
+        const { pet, image, speech } = createExclusivePet(
+            PetType.blackDog,
+            PetColor.black,
+            'Zane',
+        );
+        pet.recoverState({ currentStateEnum: States.walkRight });
+        pet.noticeEditorWriting();
+        assert.strictEqual(pet.canChase, true);
+        const canvas = document.createElement('canvas');
+        canvas.height = 400;
+        if (pet.canChase && canvas) {
+            pet.chase(new BallState(400, 10, 0, 0), canvas);
+        }
+        assert.strictEqual(pet.currentStateEnum, States.chase);
+        assert.strictEqual(speech.style.display, 'none');
+        pet.nextFrame();
+        assert.ok(image.src.endsWith('black_run_8fps.gif'));
+    });
+
+    test('Making friends does not replace the writing line', async () => {
+        const writer = createExclusivePet(
+            PetType.blackDog,
+            PetColor.black,
+            'Zane',
+        );
+        const other = createExclusivePet(
+            PetType.puddingDog,
+            PetColor.yellow,
+            'Luna',
+        );
+        writer.pet.recoverState({ currentStateEnum: States.sitIdle });
+        writer.pet.noticeEditorWriting();
+        writer.pet.positionLeft(0);
+        other.pet.positionLeft(10);
+        writer.pet.showSpeechBubble('❤️', 1);
+        const collection = new pets.PetCollection();
+        collection.push(
+            new pets.PetElement(
+                writer.image,
+                document.createElement('div'),
+                writer.speech,
+                writer.pet,
+                PetColor.black,
+                PetType.blackDog,
+            ),
+        );
+        collection.push(
+            new pets.PetElement(
+                other.image,
+                document.createElement('div'),
+                other.speech,
+                other.pet,
+                PetColor.yellow,
+                PetType.puddingDog,
+            ),
+        );
+        collection.seekNewFriends();
+        assert.strictEqual(writer.speech.textContent, '你在寫東西');
+        assert.strictEqual(writer.speech.style.display, 'block');
+        assert.strictEqual(writer.pet.currentStateEnum, States.writingNotice);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        assert.strictEqual(writer.speech.textContent, '你在寫東西');
+        assert.strictEqual(writer.speech.style.display, 'block');
+    });
+
     test('Other pets ignore the edit', () => {
         const image = document.createElement('img');
         const speech = document.createElement('div');
