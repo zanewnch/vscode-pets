@@ -10,6 +10,10 @@
     "vscode-pets.remove-all-pets.title": "Remove all pets",
     "vscode-pets.roll-call.title": "Roll call",
     "vscode-pets.change-theme.title": "Change theme",
+    "vscode-pets.start-focus.title": "Start focus timer",
+    "vscode-pets.cancel-focus.title": "Cancel focus timer",
+    "vscode-pets.feed-treat.title": "Feed treat",
+    "vscode-pets.set-reminder.title": "Set a reminder",
 
     "vscode-pets.petColor.description": "Color of the pet",
     "vscode-pets.petType.description": "Type of the pet",

@@ -1928,6 +1928,11 @@ suite('Editor Text Change Test Suite', () => {
         edit.insert(hidden.uri, new vscode.Position(0, 0), 'z');
         await vscode.workspace.applyEdit(edit);
         subscription.dispose();
+        // A newer VS Code may reveal the untitled document while applying
+        // the edit. Close it again so the check is about a hidden document.
+        await vscode.commands.executeCommand(
+            'workbench.action.closeAllEditors',
+        );
         assert.ok(hiddenEvent);
         assert.strictEqual(
             vscode.window.visibleTextEditors.some(
