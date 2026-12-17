@@ -16,6 +16,12 @@ import {
 } from '../common/types';
 import { randomName } from '../common/names';
 import * as localize from '../common/localize';
+import {
+    actionForEditorChange,
+    editorSchemeIsUserTyping,
+    normalizeBongoGamepadMode,
+    BongoGamepadMode,
+} from '../common/bongo';
 import { availableColors, normalizeColor } from '../panel/pets';
 
 const EXTRA_PETS_KEY = 'vscode-pets.extra-pets';
@@ -84,6 +90,8 @@ class PetQuickPickItem implements vscode.QuickPickItem {
 }
 
 let webviewViewProvider: PetWebviewViewProvider;
+let extensionContext: vscode.ExtensionContext | undefined;
+const BONGO_GAMEPAD_FORCED_KEY = 'vscode-pets.bongoGamepad.forcedUnavailable';
 
 function getConfiguredSize(): PetSize {
     var size = vscode.workspace
@@ -138,6 +146,101 @@ function updatePanelThrowWithMouse(): void {
     const panel = getPetPanel();
     if (panel !== undefined) {
         panel.setThrowWithMouse(getThrowWithMouseConfiguration());
+    }
+}
+
+function getBongoGamepadMode(): BongoGamepadMode {
+    return normalizeBongoGamepadMode(
+        vscode.workspace
+            .getConfiguration('vscode-pets')
+            .get<string>('bongoGamepad', 'on'),
+    );
+}
+
+function bongoGamepadTarget(): vscode.ConfigurationTarget {
+    const inspected = vscode.workspace
+        .getConfiguration('vscode-pets')
+        .inspect<string>('bongoGamepad');
+    if (inspected?.workspaceFolderValue !== undefined) {
+        return vscode.ConfigurationTarget.WorkspaceFolder;
+    }
+    if (inspected?.workspaceValue !== undefined) {
+        return vscode.ConfigurationTarget.Workspace;
+    }
+    return vscode.ConfigurationTarget.Global;
+}
+
+function postBongoToPanel(actionId: string): void {
+    getPetPanel()?.showBongo(actionId);
+}
+
+function postBongoGamepadMode(): void {
+    getPetPanel()?.setBongoGamepadMode(getBongoGamepadMode());
+}
+
+async function applyGamepadReport(text: string): Promise<void> {
+    const available = text === 'available';
+    const mode = getBongoGamepadMode();
+    const forced =
+        extensionContext?.globalState.get<boolean>(
+            BONGO_GAMEPAD_FORCED_KEY,
+            false,
+        ) ?? false;
+    if (!available && mode === 'on') {
+        await extensionContext?.globalState.update(
+            BONGO_GAMEPAD_FORCED_KEY,
+            true,
+        );
+        await vscode.workspace
+            .getConfiguration('vscode-pets')
+            .update('bongoGamepad', 'unavailable', bongoGamepadTarget());
+        return;
+    }
+    if (available && mode === 'unavailable' && forced) {
+        await extensionContext?.globalState.update(
+            BONGO_GAMEPAD_FORCED_KEY,
+            false,
+        );
+        await vscode.workspace
+            .getConfiguration('vscode-pets')
+            .update('bongoGamepad', 'on', bongoGamepadTarget());
+        return;
+    }
+    postBongoGamepadMode();
+}
+
+function forwardEditorTyping(event: vscode.TextDocumentChangeEvent): void {
+    try {
+        if (
+            event.reason === vscode.TextDocumentChangeReason.Undo ||
+            event.reason === vscode.TextDocumentChangeReason.Redo
+        ) {
+            return;
+        }
+        if (!editorSchemeIsUserTyping(event.document.uri.scheme)) {
+            return;
+        }
+        const uri = event.document.uri.toString();
+        const visible = vscode.window.visibleTextEditors.some(
+            (editor) => editor.document.uri.toString() === uri,
+        );
+        if (!visible) {
+            return;
+        }
+        const change = event.contentChanges.at(-1);
+        if (!change) {
+            return;
+        }
+        const action = actionForEditorChange({
+            text: change.text,
+            rangeLength: change.rangeLength,
+        });
+        if (!action) {
+            return;
+        }
+        postBongoToPanel(action.id);
+    } catch {
+        // Keep other document listeners running if one change event is unusable.
     }
 }
 
@@ -332,6 +435,7 @@ function getWebview(): vscode.Webview | undefined {
 }
 
 export function activate(context: vscode.ExtensionContext) {
+    extensionContext = context;
     context.subscriptions.push(
         vscode.commands.registerCommand('vscode-pets.start', async () => {
             if (
@@ -379,6 +483,9 @@ export function activate(context: vscode.ExtensionContext) {
     );
     context.subscriptions.push(
         vscode.window.onDidChangeTextEditorSelection(updateStatusBar),
+    );
+    context.subscriptions.push(
+        vscode.workspace.onDidChangeTextDocument(forwardEditorTyping),
     );
     context.subscriptions.push(
         vscode.window.onDidChangeActiveTextEditor(
@@ -840,6 +947,16 @@ export function activate(context: vscode.ExtensionContext) {
                 if (e.affectsConfiguration('vscode-pets.disableEffects')) {
                     updatePanelDisableEffects();
                 }
+
+                if (e.affectsConfiguration('vscode-pets.bongoGamepad')) {
+                    if (getBongoGamepadMode() !== 'unavailable') {
+                        void extensionContext?.globalState.update(
+                            BONGO_GAMEPAD_FORCED_KEY,
+                            false,
+                        );
+                    }
+                    postBongoGamepadMode();
+                }
             },
         ),
     );
@@ -907,6 +1024,8 @@ interface IPetPanel {
     setThrowWithMouse(newThrowWithMouse: boolean): void;
     updateDisableEffects(disableEffects: boolean): void;
     tick(): void;
+    showBongo(actionId: string): void;
+    setBongoGamepadMode(mode: string): void;
     dispose(): void;
 }
 
@@ -1048,6 +1167,25 @@ class PetWebviewContainer implements IPetPanel {
         });
     }
 
+    public showBongo(actionId: string): void {
+        this.postToWebview({ command: 'bongo-input', text: actionId });
+    }
+
+    public setBongoGamepadMode(mode: string): void {
+        this.postToWebview({
+            command: 'bongo-gamepad-mode',
+            text: normalizeBongoGamepadMode(mode),
+        });
+    }
+
+    private postToWebview(message: { command: string; text: string }): void {
+        try {
+            void this.getWebview().postMessage(message);
+        } catch {
+            // The pets view is not open yet.
+        }
+    }
+
     protected getWebview(): vscode.Webview {
         throw new Error('Not implemented');
     }
@@ -1138,7 +1276,7 @@ class PetWebviewContainer implements IPetPanel {
 				<div id="foreground"></div>
                 <div id="background"></div>
 				<script nonce="${nonce}" src="${scriptUri}"></script>
-				<script nonce="${nonce}">petApp.petPanelApp("${basePetUri}", "${this.theme()}", ${this.themeKind()}, "${this.petColor()}", "${this.petSize()}", "${this.petType()}", ${this.throwBallWithMouse()}, ${this.disableEffects()});</script>
+				<script nonce="${nonce}">petApp.petPanelApp("${basePetUri}", "${this.theme()}", ${this.themeKind()}, "${this.petColor()}", "${this.petSize()}", "${this.petType()}", ${this.throwBallWithMouse()}, ${this.disableEffects()}, undefined, "${getBongoGamepadMode()}");</script>
 			</body>
 			</html>`;
     }
@@ -1170,6 +1308,9 @@ function handleWebviewMessage(message: WebviewMessage) {
             return;
         case 'info':
             void vscode.window.showInformationMessage(message.text);
+            return;
+        case 'bongo-gamepad':
+            void applyGamepadReport(message.text);
             return;
     }
 }

@@ -1,3 +1,4 @@
+import { BongoAction, spriteForPet } from '../common/bongo';
 import { PetColor, PetSize, PetSpeed, PetType } from '../common/types';
 import { IPetType } from './states';
 import { ISequenceTree } from './sequences';
@@ -8,7 +9,9 @@ import {
     PetInstanceState,
     isStateAboveGround,
     isFloorWanderState,
+    isPersistablePetState,
     BallState,
+    BongoState,
     ChaseState,
     ChaseCursorState,
     HorizontalDirection,
@@ -193,15 +196,18 @@ export abstract class BasePetType implements IPetType {
     }
 
     getState(): PetInstanceState {
-        // Swipe keeps the interrupted state in holdStateEnum.
-        // Cursor chase keeps the wander state and is not in the sequence.
-        const wandered =
-            this.currentStateEnum === States.chaseCursor
-                ? this.wanderStateEnum
-                : undefined;
+        // Hold is the action a wave or bongo pose will resume. A chase also
+        // keeps the action it interrupted in wanderState, because a hover
+        // swipe replaces hold with the chase itself. Chase, cursor chase,
+        // bongo, and the writing pause are not rebuilt by resolveState.
+        const hold = this.persistableEnum(this.holdStateEnum);
+        const wandered = this.readsPinnedFloor()
+            ? this.persistableEnum(this.wanderStateEnum)
+            : undefined;
+        const current = this.persistableEnum(this.currentStateEnum);
         return {
             currentStateEnum:
-                this.holdStateEnum ?? wandered ?? this.currentStateEnum,
+                hold ?? wandered ?? current ?? this.sequence.startingState,
         };
     }
 
@@ -272,7 +278,8 @@ export abstract class BasePetType implements IPetType {
         return (
             this.currentStateEnum !== States.writingNotice &&
             !isStateAboveGround(this.currentStateEnum) &&
-            this.currentStateEnum !== States.chaseCursor
+            this.currentStateEnum !== States.chaseCursor &&
+            this.currentStateEnum !== States.bongo
         );
     }
 
@@ -362,7 +369,26 @@ export abstract class BasePetType implements IPetType {
             this.setAnimation('idle');
             return true;
         }
-        if (
+        if (this.currentStateEnum === States.bongo) {
+            if (
+                (this.holdState === undefined ||
+                    this.holdStateEnum === undefined) &&
+                this.wanderState &&
+                this.wanderStateEnum
+            ) {
+                this.holdState = this.wanderState;
+                this.holdStateEnum = this.wanderStateEnum;
+            }
+            this.wanderState = undefined;
+            this.wanderStateEnum = undefined;
+            if (
+                this.holdState === undefined ||
+                this.holdStateEnum === undefined
+            ) {
+                this.holdStateEnum = this.sequence.startingState;
+                this.holdState = resolveState(this.holdStateEnum, this);
+            }
+        } else if (
             this.currentStateEnum !== States.swipe ||
             this.holdState === undefined ||
             this.holdStateEnum === undefined
@@ -424,9 +450,39 @@ export abstract class BasePetType implements IPetType {
     }
 
     chase(ballState: BallState, canvas: HTMLCanvasElement) {
+        this.pinFloorForChase();
         this.abandonWritingNotice();
         this.currentStateEnum = States.chase;
         this.currentState = new ChaseState(this, ballState, canvas);
+    }
+
+    playBongo(action: BongoAction): void {
+        if (
+            isStateAboveGround(this.currentStateEnum) ||
+            this.currentStateEnum === States.chase ||
+            this.currentStateEnum === States.chaseFriend
+        ) {
+            return;
+        }
+        if (this.currentStateEnum === States.writingNotice) {
+            this.hideSpeechBubble();
+        }
+        const pose = new BongoState(
+            this,
+            spriteForPet(this.label, action.sprite),
+            action.facing,
+            action.holdFrames,
+        );
+        if (this.currentStateEnum === States.bongo) {
+            this.currentState = pose;
+            return;
+        }
+        if (this.currentStateEnum !== States.chaseCursor && !this.holdState) {
+            this.holdState = this.currentState;
+            this.holdStateEnum = this.currentStateEnum;
+        }
+        this.currentState = pose;
+        this.currentStateEnum = States.bongo;
     }
 
     faceLeft() {
@@ -476,6 +532,7 @@ export abstract class BasePetType implements IPetType {
                 this.friend?.isPlaying &&
                 !isStateAboveGround(this.currentStateEnum)
             ) {
+                this.pinFloorForChase();
                 this.abandonWritingNotice();
                 this.currentState = resolveState(States.chaseFriend, this);
                 this.currentStateEnum = States.chaseFriend;
@@ -487,6 +544,10 @@ export abstract class BasePetType implements IPetType {
 
         var frameResult = this.currentState.nextFrame();
         if (frameResult === FrameResult.stateComplete) {
+            if (this.currentStateEnum === States.bongo) {
+                this.finishBongo();
+                return;
+            }
             // A double-tap or hover wave, and the writing pause, hold the
             // interrupted action and resume it. Ball chase and friend chase
             // follow their own sequence instead of restoring that held action.
@@ -508,6 +569,13 @@ export abstract class BasePetType implements IPetType {
             }
             this.holdState = undefined;
             this.holdStateEnum = undefined;
+            if (
+                this.currentStateEnum === States.chase ||
+                this.currentStateEnum === States.chaseFriend
+            ) {
+                this.wanderState = undefined;
+                this.wanderStateEnum = undefined;
+            }
 
             var nextState = this.nextStateAfter(this.currentStateEnum);
             this.currentState = resolveState(nextState, this);
@@ -519,6 +587,8 @@ export abstract class BasePetType implements IPetType {
                 this.currentStateEnum === States.chase ||
                 this.currentStateEnum === States.chaseFriend
             ) {
+                this.wanderState = undefined;
+                this.wanderStateEnum = undefined;
                 var nextState = this.chooseNextState(States.idleWithBall);
                 this.currentState = resolveState(nextState, this);
                 this.currentStateEnum = nextState;
@@ -587,7 +657,8 @@ export abstract class BasePetType implements IPetType {
             this.currentStateEnum === States.chaseFriend ||
             this.currentStateEnum === States.swipe ||
             this.currentStateEnum === States.chaseCursor ||
-            this.currentStateEnum === States.writingNotice
+            this.currentStateEnum === States.writingNotice ||
+            this.currentStateEnum === States.bongo
         ) {
             return;
         }
@@ -617,7 +688,82 @@ export abstract class BasePetType implements IPetType {
         this.currentState = resolveState(this.currentStateEnum, this);
     }
 
+    private persistableEnum(state: States | undefined): States | undefined {
+        if (state !== undefined && isPersistablePetState(state)) {
+            return state;
+        }
+        return undefined;
+    }
+
+    private readsPinnedFloor(): boolean {
+        return (
+            this.currentStateEnum === States.chase ||
+            this.currentStateEnum === States.chaseFriend ||
+            this.currentStateEnum === States.chaseCursor ||
+            this.currentStateEnum === States.bongo ||
+            this.currentStateEnum === States.swipe ||
+            this.currentStateEnum === States.writingNotice
+        );
+    }
+
+    /// Remember the action this chase interrupted. Standing, holding the
+    /// ball, and a sequence swipe count, not only the sit/lie/walk/run loop.
+    /// The copy lives in wanderState so a later hover swipe can replace hold
+    /// without erasing it. A newer floor action wins over an older cursor chase.
+    private pinFloorForChase(): void {
+        const held = this.persistableEnum(this.holdStateEnum);
+        const current = this.persistableEnum(this.currentStateEnum);
+        const wandered = this.persistableEnum(this.wanderStateEnum);
+        if (held && this.holdState) {
+            this.wanderState = this.holdState;
+            this.wanderStateEnum = held;
+            return;
+        }
+        if (current) {
+            this.wanderState = this.currentState;
+            this.wanderStateEnum = current;
+            return;
+        }
+        if (wandered && this.wanderState) {
+            this.wanderStateEnum = wandered;
+            return;
+        }
+        this.wanderState = undefined;
+        this.wanderStateEnum = undefined;
+    }
+
+    private finishBongo() {
+        if (this.holdState && this.holdStateEnum) {
+            this.currentState = this.holdState;
+            this.currentStateEnum = this.holdStateEnum;
+            this.holdState = undefined;
+            this.holdStateEnum = undefined;
+            return;
+        }
+        if (getPointerClientX() !== undefined && this.canChase) {
+            this.currentStateEnum = States.chaseCursor;
+            this.currentState = new ChaseCursorState(this);
+            return;
+        }
+        this.resumeWander();
+    }
+
     private faceCurrentFrame() {
+        if (
+            this.currentStateEnum === States.bongo &&
+            this.currentState.horizontalDirection !==
+                HorizontalDirection.natural
+        ) {
+            if (
+                this.currentState.horizontalDirection ===
+                HorizontalDirection.left
+            ) {
+                this.faceLeft();
+            } else {
+                this.faceRight();
+            }
+            return;
+        }
         const pointerX = getPointerClientX();
         if (
             pointerX !== undefined &&

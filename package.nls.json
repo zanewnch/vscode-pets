@@ -104,5 +104,10 @@
     "vscode-pets.theme.winter" : "Winter",
     "vscode-pets.theme.autumn" : "Autumn",
     "vscode-pets.theme.library": "Library",
-    "vscode-pets.theme.barn": "Barn"
+    "vscode-pets.theme.barn": "Barn",
+
+    "vscode-pets.bongoGamepad.description": "Gamepad poses in the pets panel. If the panel cannot receive a gamepad, this shows as unavailable. Keyboard and mouse poses still work.",
+    "vscode-pets.bongoGamepad.on": "On",
+    "vscode-pets.bongoGamepad.off": "Off",
+    "vscode-pets.bongoGamepad.unavailable": "Unavailable"
 }
