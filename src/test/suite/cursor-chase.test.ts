@@ -15,10 +15,26 @@ import {
 } from '../../panel/states';
 
 function mockPanelWindow() {
-    const html = `<!DOCTYPE html><html><body>
-        <div id="petsContainer"></div>
-        <div id="foreground"></div>
-        <div id="background"></div>
+    if (
+        global.document?.getElementById?.('petsContainer') &&
+        global.document.getElementById('ballCanvas') &&
+        global.document.getElementById('foreground') &&
+        global.document.getElementById('background')
+    ) {
+        return;
+    }
+    // Same shell as the panel tests. Replacing a document that already has
+    // the ball canvas would make a later throw look like a no-op.
+    const html = `<!DOCTYPE html>
+        <html><body>
+            <div id="petCanvasContainer">
+                <canvas id="ballCanvas"></canvas>
+                <canvas id="foregroundEffectCanvas"></canvas>
+                <canvas id="backgroundEffectCanvas"></canvas>
+            </div>
+            <div id="petsContainer"></div>
+            <div id="foreground"></div>
+            <div id="background"></div>
         </body></html>`;
     const jsdom = require('jsdom');
     const document = new jsdom.JSDOM(html);
