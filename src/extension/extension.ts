@@ -519,6 +519,7 @@ export function activate(context: vscode.ExtensionContext) {
     onPanelReady = reactions.onPanelReady;
     onFocusRewarded = reactions.onFocusRewarded;
     onTreatFed = reactions.onTreatFed;
+    onTreatMissed = reactions.onTreatMissed;
 
     context.subscriptions.push(
         vscode.commands.registerCommand('vscode-pets.throw-ball', () => {
@@ -1270,12 +1271,16 @@ let onPanelReady: (
     stillFocusing: boolean,
     reportedReward: number,
     source: 'explorer' | 'panel',
+    holdsTreat: boolean | undefined,
 ) => void = () => undefined;
 let onFocusRewarded: (
     rewardId: number,
     source: 'explorer' | 'panel',
+    holdsTreat: boolean | undefined,
 ) => void = () => undefined;
-let onTreatFed: (source: 'explorer' | 'panel') => void = () => undefined;
+let onTreatFed: (source: 'explorer' | 'panel', rewardId: number) => void = () =>
+    undefined;
+let onTreatMissed: (rewardId: number) => void = () => undefined;
 
 function handleWebviewMessage(
     message: WebviewMessage,
@@ -1283,20 +1288,31 @@ function handleWebviewMessage(
 ) {
     switch (message.command) {
         case 'panel-ready': {
-            const [pose, reward] = message.text.split(':');
+            const [pose, reward, held] = message.text.split(':');
             const reported = Number(reward);
             onPanelReady(
                 pose === '1',
                 Number.isInteger(reported) && reported > 0 ? reported : 0,
                 source,
+                held === '1' ? true : held === '0' ? false : undefined,
             );
             return;
         }
-        case 'focus-rewarded':
-            onFocusRewarded(Number(message.text), source);
+        case 'focus-rewarded': {
+            const [idText, held] = message.text.split(':');
+            const rewardId = Number(idText);
+            onFocusRewarded(
+                rewardId,
+                source,
+                held === '1' ? true : held === '0' ? false : undefined,
+            );
             return;
+        }
         case 'treat-fed':
-            onTreatFed(source);
+            onTreatFed(source, Number(message.text));
+            return;
+        case 'treat-missed':
+            onTreatMissed(Number(message.text));
             return;
         case 'alert':
             void vscode.window.showErrorMessage(message.text);

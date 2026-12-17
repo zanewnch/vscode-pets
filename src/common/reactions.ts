@@ -158,6 +158,57 @@ export function focusDeliveryTarget(
 }
 
 /**
+ * Feed the view that still has the snack. A hidden holder is fed once through
+ * the open view. A second request while that move is in flight does not
+ * create another snack.
+ */
+export function focusFeedTarget(
+    owner: FocusSurface | undefined,
+    rewardId: number,
+    fedId: number,
+    movingId: number,
+    reachable: readonly FocusSurface[],
+): { action: 'feed' | 'move' | 'wait' | 'closed'; surface?: FocusSurface } {
+    if (rewardId > 0 && (fedId === rewardId || movingId === rewardId)) {
+        return { action: 'wait' };
+    }
+    if (owner !== undefined && rewardId > 0) {
+        if (reachable.includes(owner)) {
+            return { action: 'feed', surface: owner };
+        }
+        const open = reachable[0];
+        if (open === undefined) {
+            return { action: 'closed' };
+        }
+        return { action: 'move', surface: open };
+    }
+    const open = reachable[0];
+    if (open === undefined) {
+        return { action: 'closed' };
+    }
+    return { action: 'feed', surface: open };
+}
+
+/**
+ * Only a view that still has the snack can hold it. Remembering the reward
+ * id after the snack is gone does not take it away from the holder.
+ */
+export function focusTreatClaim(
+    owner: FocusSurface | undefined,
+    source: FocusSurface,
+    holdsTreat: boolean,
+    fed: boolean,
+): 'adopt' | 'forget' | 'ignore' {
+    if (!holdsTreat) {
+        return 'ignore';
+    }
+    if (fed || (owner !== undefined && owner !== source)) {
+        return 'forget';
+    }
+    return 'adopt';
+}
+
+/**
  * A finished session that the panel has not confirmed still owns the timer.
  * Starting another one would replace that treat.
  */

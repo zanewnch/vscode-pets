@@ -4,9 +4,11 @@ import {
     durationMs,
     FOCUS_MINUTES,
     focusDeliveryTarget,
+    focusFeedTarget,
     focusResume,
     focusStartDecision,
     focusSurfaceAction,
+    focusTreatClaim,
     FocusSurface,
     localReactionMessage,
     LocalReaction,
@@ -39,6 +41,8 @@ const FOCUS_ID_KEY = 'vscode-pets.focusId';
 const FOCUS_GRANTED_KEY = 'vscode-pets.focusGranted';
 const FOCUS_HOST_KEY = 'vscode-pets.focusHost';
 const FOCUS_FED_KEY = 'vscode-pets.focusFed';
+const FOCUS_OWNER_KEY = 'vscode-pets.focusOwner';
+const FOCUS_TREAT_KEY = 'vscode-pets.focusTreat';
 const FOCUS_SURFACES: readonly FocusSurface[] = ['explorer', 'panel'];
 
 function storedNumber(value: unknown): number | undefined {
@@ -85,9 +89,15 @@ export function registerLocalReactions(
         stillFocusing: boolean,
         reportedReward: number,
         source: FocusSurface,
+        holdsTreat: boolean | undefined,
     ) => void;
-    onFocusRewarded: (rewardId: number, source: FocusSurface) => void;
-    onTreatFed: (source: FocusSurface) => void;
+    onFocusRewarded: (
+        rewardId: number,
+        source: FocusSurface,
+        holdsTreat: boolean | undefined,
+    ) => void;
+    onTreatFed: (source: FocusSurface, rewardId: number) => void;
+    onTreatMissed: (rewardId: number) => void;
 } {
     const runs = new RunTracker();
     const focus = new SingleTimer();
@@ -103,8 +113,17 @@ export function registerLocalReactions(
         storedHost === 'explorer' || storedHost === 'panel'
             ? storedHost
             : undefined;
-    let treatOwner: FocusSurface | undefined;
-    let treatRewardId = 0;
+    const storedOwner = context.globalState.get(FOCUS_OWNER_KEY);
+    const storedTreat =
+        storedNumber(context.globalState.get(FOCUS_TREAT_KEY)) ?? 0;
+    let treatOwner: FocusSurface | undefined =
+        storedTreat > 0 &&
+        storedTreat !== treatFedId &&
+        (storedOwner === 'explorer' || storedOwner === 'panel')
+            ? storedOwner
+            : undefined;
+    let treatRewardId = treatOwner === undefined ? 0 : storedTreat;
+    let movingRewardId = 0;
 
     const isForegroundTest = (task: vscode.Task): boolean => {
         const signal = taskSignal(task, 'start');
@@ -164,40 +183,60 @@ export function registerLocalReactions(
     const rememberOwner = (source: FocusSurface, rewardId: number) => {
         treatOwner = source;
         treatRewardId = rewardId;
+        void context.globalState.update(FOCUS_OWNER_KEY, source);
+        void context.globalState.update(FOCUS_TREAT_KEY, rewardId);
     };
 
-    const noteGranted = (rewardId: number, source: FocusSurface) => {
+    const clearOwner = () => {
+        treatOwner = undefined;
+        treatRewardId = 0;
+        void context.globalState.update(FOCUS_OWNER_KEY, undefined);
+        void context.globalState.update(FOCUS_TREAT_KEY, undefined);
+    };
+
+    const noteGranted = (
+        rewardId: number,
+        source: FocusSurface,
+        holdsTreat: boolean | undefined,
+    ) => {
         if (!Number.isInteger(rewardId) || rewardId <= 0) {
             return;
         }
-        if (focusGranted === rewardId) {
-            if (treatFedId === rewardId) {
-                postTo('forget-reward', source, String(rewardId));
+        if (focusGranted !== rewardId) {
+            if (rewardId !== focusId) {
                 return;
             }
-            if (treatOwner === undefined) {
+            focusGranted = rewardId;
+            void context.globalState.update(FOCUS_GRANTED_KEY, rewardId);
+            if (holdsTreat !== false) {
                 rememberOwner(source, rewardId);
-                return;
             }
-            if (treatOwner !== source) {
-                postTo('forget-reward', source, String(rewardId));
+            clearFocusTimer();
+            if (focus.running) {
+                focus.cancel();
             }
+            if (focusEndsAt !== undefined) {
+                rememberFocus(undefined, focusId);
+            }
+            clearHost();
             return;
         }
-        if (rewardId !== focusId) {
+        if (holdsTreat === undefined) {
             return;
         }
-        focusGranted = rewardId;
-        void context.globalState.update(FOCUS_GRANTED_KEY, rewardId);
-        rememberOwner(source, rewardId);
-        clearFocusTimer();
-        if (focus.running) {
-            focus.cancel();
+        const claim = focusTreatClaim(
+            treatOwner,
+            source,
+            holdsTreat,
+            treatFedId === rewardId,
+        );
+        if (claim === 'adopt') {
+            rememberOwner(source, rewardId);
+            return;
         }
-        if (focusEndsAt !== undefined) {
-            rememberFocus(undefined, focusId);
+        if (claim === 'forget') {
+            postTo('forget-reward', source, String(rewardId));
         }
-        clearHost();
     };
 
     /** Keep a due marker until the panel confirms the treat was saved. */
@@ -402,20 +441,33 @@ export function registerLocalReactions(
                 postTo('feed-treat', target);
                 return;
             }
-            if (treatOwner !== undefined && live.includes(treatOwner)) {
-                postTo('feed-treat', treatOwner);
-                return;
-            }
-            const open = live[0];
-            if (open === undefined) {
+            const feeding = focusFeedTarget(
+                treatOwner,
+                treatRewardId,
+                treatFedId,
+                movingRewardId,
+                live,
+            );
+            if (feeding.action === 'closed') {
                 void vscode.window.showInformationMessage('先打開寵物');
                 return;
             }
-            if (treatOwner !== undefined && treatRewardId > 0) {
-                postTo('feed-held-treat', open, String(treatRewardId));
+            if (feeding.action === 'wait' || feeding.surface === undefined) {
                 return;
             }
-            postTo('feed-treat', open);
+            if (feeding.action === 'move') {
+                movingRewardId = treatRewardId;
+                const posted = postTo(
+                    'feed-held-treat',
+                    feeding.surface,
+                    String(treatRewardId),
+                );
+                if (!posted) {
+                    movingRewardId = 0;
+                }
+                return;
+            }
+            postTo('feed-treat', feeding.surface);
         }),
     );
 
@@ -457,12 +509,13 @@ export function registerLocalReactions(
         stillFocusing: boolean,
         reportedReward: number,
         source: FocusSurface,
+        holdsTreat: boolean | undefined,
     ) => {
         if (
             reportedReward > 0 &&
             (reportedReward === focusId || reportedReward === focusGranted)
         ) {
-            noteGranted(reportedReward, source);
+            noteGranted(reportedReward, source, holdsTreat);
         }
         if (alreadyGranted()) {
             if (stillFocusing) {
@@ -512,21 +565,45 @@ export function registerLocalReactions(
         }
     };
 
-    const onFocusRewarded = (rewardId: number, source: FocusSurface) => {
-        noteGranted(rewardId, source);
+    const onFocusRewarded = (
+        rewardId: number,
+        source: FocusSurface,
+        holdsTreat: boolean | undefined,
+    ) => {
+        noteGranted(rewardId, source, holdsTreat);
     };
 
-    const onTreatFed = (source: FocusSurface) => {
-        const fedId = treatRewardId > 0 ? treatRewardId : focusGranted;
-        if (treatOwner !== undefined && treatOwner !== source && fedId > 0) {
-            postTo('forget-reward', treatOwner, String(fedId));
+    const onTreatFed = (source: FocusSurface, rewardId: number) => {
+        if (!Number.isInteger(rewardId) || rewardId <= 0) {
+            return;
         }
-        if (fedId > 0) {
-            treatFedId = fedId;
-            void context.globalState.update(FOCUS_FED_KEY, fedId);
+        if (rewardId !== treatRewardId && rewardId !== focusGranted) {
+            return;
         }
-        treatOwner = undefined;
-        treatRewardId = 0;
+        if (treatFedId === rewardId) {
+            return;
+        }
+        if (
+            treatOwner !== undefined &&
+            treatOwner !== source &&
+            treatRewardId === rewardId
+        ) {
+            postTo('forget-reward', treatOwner, String(rewardId));
+        }
+        treatFedId = rewardId;
+        void context.globalState.update(FOCUS_FED_KEY, rewardId);
+        if (movingRewardId === rewardId) {
+            movingRewardId = 0;
+        }
+        if (treatRewardId === rewardId) {
+            clearOwner();
+        }
+    };
+
+    const onTreatMissed = (rewardId: number) => {
+        if (movingRewardId === rewardId) {
+            movingRewardId = 0;
+        }
     };
 
     context.subscriptions.push({
@@ -539,5 +616,5 @@ export function registerLocalReactions(
         },
     });
 
-    return { onPanelReady, onFocusRewarded, onTreatFed };
+    return { onPanelReady, onFocusRewarded, onTreatFed, onTreatMissed };
 }

@@ -15,10 +15,12 @@ import {
     classifyTaskGroup,
     durationMs,
     focusDeliveryTarget,
+    focusFeedTarget,
     focusResume,
     focusRewardAudience,
     focusStartDecision,
     focusSurfaceAction,
+    focusTreatClaim,
     LINE_FAIL,
     LINE_FED,
     LINE_FOCUS_DONE,
@@ -329,6 +331,42 @@ suite('Local reactions', () => {
             'panel',
         );
         assert.strictEqual(focusDeliveryTarget(undefined, []), undefined);
+        assert.deepStrictEqual(
+            focusFeedTarget('panel', 4, 0, 0, ['explorer']),
+            { action: 'move', surface: 'explorer' },
+        );
+        assert.deepStrictEqual(
+            focusFeedTarget('panel', 4, 0, 4, ['explorer']),
+            {
+                action: 'wait',
+            },
+        );
+        assert.deepStrictEqual(
+            focusFeedTarget('panel', 4, 4, 0, ['explorer']),
+            {
+                action: 'wait',
+            },
+        );
+        assert.deepStrictEqual(
+            focusFeedTarget(undefined, 0, 0, 0, ['explorer']),
+            { action: 'feed', surface: 'explorer' },
+        );
+        assert.strictEqual(
+            focusTreatClaim(undefined, 'panel', false, false),
+            'ignore',
+        );
+        assert.strictEqual(
+            focusTreatClaim(undefined, 'panel', true, false),
+            'adopt',
+        );
+        assert.strictEqual(
+            focusTreatClaim('explorer', 'panel', true, false),
+            'forget',
+        );
+        assert.strictEqual(
+            focusTreatClaim('panel', 'panel', true, true),
+            'forget',
+        );
         assert.strictEqual(
             focusStartDecision(true, undefined, 400, false),
             'running',
@@ -809,14 +847,15 @@ suite('Dog reactions', () => {
         assert.ok(
             state.sent.some(
                 (message) =>
-                    message.command === 'panel-ready' && message.text === '0:0',
+                    message.command === 'panel-ready' &&
+                    message.text === '0:0:0',
             ),
         );
         assert.strictEqual(
             state.sent.filter(
                 (message) =>
                     message.command === 'focus-rewarded' &&
-                    message.text === '4',
+                    message.text === '4:1',
             ).length,
             2,
         );
@@ -892,7 +931,23 @@ suite('Dog reactions', () => {
         assert.strictEqual(dogPet.pendingTreats, 0);
         assert.strictEqual(dogPet.vitals.satiety, VITAL_START + TREAT_SATIETY);
         assert.ok(
-            state.sent.some((message) => message.command === 'treat-fed'),
+            state.sent.some(
+                (message) =>
+                    message.command === 'treat-fed' && message.text === '4',
+            ),
+        );
+        window.dispatchEvent(
+            new window.MessageEvent('message', {
+                data: { command: 'feed-held-treat', text: '4' },
+            }),
+        );
+        assert.strictEqual(dogPet.pendingTreats, 0);
+        assert.strictEqual(dogPet.vitals.satiety, VITAL_START + TREAT_SATIETY);
+        assert.ok(
+            state.sent.some(
+                (message) =>
+                    message.command === 'info' && message.text === '還沒有點心',
+            ),
         );
         window.dispatchEvent(
             new window.MessageEvent('message', {
