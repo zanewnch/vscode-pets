@@ -14,9 +14,11 @@ import {
     BUBBLE_MS,
     classifyTaskGroup,
     durationMs,
+    focusDeliveryTarget,
     focusResume,
     focusRewardAudience,
     focusStartDecision,
+    focusSurfaceAction,
     LINE_FAIL,
     LINE_FED,
     LINE_FOCUS_DONE,
@@ -294,7 +296,7 @@ suite('Local reactions', () => {
         assert.strictEqual(timer.cancel(), true);
         assert.strictEqual(focusResume(1_000, 400, false), 'resume');
         assert.strictEqual(focusResume(400, 400, false), 'complete');
-        assert.strictEqual(focusResume(undefined, 400, true), 'complete');
+        assert.strictEqual(focusResume(undefined, 400, true), 'release');
         assert.strictEqual(focusResume(undefined, 400, false), 'idle');
         assert.strictEqual(focusRewardAudience(undefined, 'explorer'), 'pin');
         assert.strictEqual(
@@ -302,6 +304,31 @@ suite('Local reactions', () => {
             'retry',
         );
         assert.strictEqual(focusRewardAudience('explorer', 'panel'), 'ignore');
+        assert.strictEqual(
+            focusSurfaceAction('resume', 'panel', 'explorer', true),
+            'release',
+        );
+        assert.strictEqual(
+            focusSurfaceAction('complete', 'panel', 'explorer', false),
+            'reward',
+        );
+        assert.strictEqual(
+            focusSurfaceAction('release', undefined, 'explorer', false),
+            'release',
+        );
+        assert.strictEqual(
+            focusSurfaceAction('idle', undefined, 'panel', false),
+            'ignore',
+        );
+        assert.strictEqual(
+            focusDeliveryTarget('panel', ['explorer']),
+            'explorer',
+        );
+        assert.strictEqual(
+            focusDeliveryTarget('panel', ['panel', 'explorer']),
+            'panel',
+        );
+        assert.strictEqual(focusDeliveryTarget(undefined, []), undefined);
         assert.strictEqual(
             focusStartDecision(true, undefined, 400, false),
             'running',
@@ -793,6 +820,87 @@ suite('Dog reactions', () => {
             ).length,
             2,
         );
+    });
+
+    test('forget-reward drops an unfed snack', () => {
+        const state = new MockState();
+        panel.allPets.reset();
+        panel.petPanelApp(
+            'https://test.com',
+            Theme.none,
+            ColorThemeKind.dark,
+            PetColor.black,
+            PetSize.medium,
+            PetType.blackDog,
+            false,
+            false,
+            state,
+        );
+        window.dispatchEvent(
+            new window.MessageEvent('message', {
+                data: { command: 'focus-complete', text: '4' },
+            }),
+        );
+        const dog = panel.allPets.pets.find(
+            (pet) => pet.type === PetType.blackDog,
+        );
+        assert.ok(dog);
+        const dogPet = dog.pet;
+        assert.ok(dogPet instanceof VitalsPet);
+        assert.strictEqual(dogPet.pendingTreats, 1);
+        window.dispatchEvent(
+            new window.MessageEvent('message', {
+                data: { command: 'forget-reward', text: '4' },
+            }),
+        );
+        assert.strictEqual(dogPet.pendingTreats, 0);
+        assert.strictEqual(dogPet.vitals.satiety, VITAL_START);
+        window.dispatchEvent(
+            new window.MessageEvent('message', {
+                data: { command: 'focus-complete', text: '4' },
+            }),
+        );
+        assert.strictEqual(dogPet.pendingTreats, 0);
+    });
+
+    test('feed-held-treat eats a snack saved on another view', () => {
+        const state = new MockState();
+        panel.allPets.reset();
+        panel.petPanelApp(
+            'https://test.com',
+            Theme.none,
+            ColorThemeKind.dark,
+            PetColor.black,
+            PetSize.medium,
+            PetType.blackDog,
+            false,
+            false,
+            state,
+        );
+        const dog = panel.allPets.pets.find(
+            (pet) => pet.type === PetType.blackDog,
+        );
+        assert.ok(dog);
+        const dogPet = dog.pet;
+        assert.ok(dogPet instanceof VitalsPet);
+        window.dispatchEvent(
+            new window.MessageEvent('message', {
+                data: { command: 'feed-held-treat', text: '4' },
+            }),
+        );
+        assert.strictEqual(dog.speech.textContent, LINE_FED);
+        assert.strictEqual(dogPet.pendingTreats, 0);
+        assert.strictEqual(dogPet.vitals.satiety, VITAL_START + TREAT_SATIETY);
+        assert.ok(
+            state.sent.some((message) => message.command === 'treat-fed'),
+        );
+        window.dispatchEvent(
+            new window.MessageEvent('message', {
+                data: { command: 'focus-complete', text: '4' },
+            }),
+        );
+        assert.strictEqual(dogPet.pendingTreats, 0);
+        assert.strictEqual(dogPet.vitals.satiety, VITAL_START + TREAT_SATIETY);
     });
 });
 

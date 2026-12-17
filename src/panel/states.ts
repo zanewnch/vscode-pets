@@ -50,6 +50,8 @@ export interface IPetType {
     rewardFocus(): boolean;
     giveTreat(): boolean;
     feedTreat(): boolean;
+    /** Drop one unfed snack. 飽食 does not change. */
+    dropTreat(): boolean;
     noticeEditorWriting(): boolean;
     remove(): void;
 }

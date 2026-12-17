@@ -335,6 +335,14 @@ export abstract class VitalsPet extends BasePetType {
         return true;
     }
 
+    dropTreat(): boolean {
+        if (this.pendingTreats <= 0) {
+            return false;
+        }
+        this.pendingTreats -= 1;
+        return true;
+    }
+
     getState(): PetInstanceState {
         return {
             ...super.getState(),

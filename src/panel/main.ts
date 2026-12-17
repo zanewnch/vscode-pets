@@ -584,17 +584,70 @@ export function petPanelApp(
                 break;
             case 'feed-treat': {
                 let fed = false;
-                allPets.pets.forEach((pet) => {
+                for (const pet of allPets.pets) {
                     if (pet.pet.feedTreat()) {
                         fed = true;
+                        break;
                     }
-                });
+                }
                 if (!fed) {
                     stateApi?.postMessage({
                         command: 'info',
                         text: '還沒有點心',
                     });
+                    break;
                 }
+                saveState(stateApi);
+                stateApi?.postMessage({ command: 'treat-fed', text: '' });
+                break;
+            }
+            case 'feed-held-treat': {
+                const rewardId = Number(message.text);
+                let fed = false;
+                for (const pet of allPets.pets) {
+                    if (pet.pet.feedTreat()) {
+                        fed = true;
+                        break;
+                    }
+                }
+                if (!fed) {
+                    for (const pet of allPets.pets) {
+                        if (!pet.pet.giveTreat()) {
+                            continue;
+                        }
+                        fed = pet.pet.feedTreat();
+                        break;
+                    }
+                }
+                if (!fed) {
+                    stateApi?.postMessage({
+                        command: 'info',
+                        text: '還沒有點心',
+                    });
+                    break;
+                }
+                if (Number.isInteger(rewardId) && rewardId > 0) {
+                    lastFocusReward = rewardId;
+                }
+                saveState(stateApi);
+                stateApi?.postMessage({ command: 'treat-fed', text: '' });
+                break;
+            }
+            case 'forget-reward': {
+                const rewardId = Number(message.text);
+                if (
+                    !Number.isInteger(rewardId) ||
+                    rewardId <= 0 ||
+                    lastFocusReward !== rewardId
+                ) {
+                    break;
+                }
+                for (const pet of allPets.pets) {
+                    if (pet.pet.dropTreat()) {
+                        break;
+                    }
+                }
+                saveState(stateApi);
                 break;
             }
         }

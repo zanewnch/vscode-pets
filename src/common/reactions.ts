@@ -92,18 +92,19 @@ export function durationMs(minutes: number): number | undefined {
 
 /**
  * The countdown is kept outside the pets view, so a reload has to decide
- * from the saved deadline. A past deadline, or a pose left behind with no
- * deadline, finishes. A future deadline continues.
+ * from the saved deadline. A future deadline continues. A past deadline
+ * finishes. A pose with no deadline was left by a cancel or a missed
+ * message: it steps out of the pose and does not give a treat.
  */
 export function focusResume(
     endsAt: number | undefined,
     now: number,
     stillFocusing: boolean,
-): 'resume' | 'complete' | 'idle' {
+): 'resume' | 'complete' | 'release' | 'idle' {
     if (typeof endsAt === 'number' && Number.isFinite(endsAt)) {
         return endsAt > now ? 'resume' : 'complete';
     }
-    return stillFocusing ? 'complete' : 'idle';
+    return stillFocusing ? 'release' : 'idle';
 }
 
 export type FocusSurface = 'explorer' | 'panel';
@@ -117,6 +118,43 @@ export function focusRewardAudience(
         return 'pin';
     }
     return host === source ? 'retry' : 'ignore';
+}
+
+/**
+ * One surface holds the session. A different view that still has the pose
+ * lets it go. If the holder is closed or hidden, the view that is here
+ * takes the session instead of leaving the pose stuck.
+ */
+export function focusSurfaceAction(
+    decision: 'resume' | 'complete' | 'release' | 'idle',
+    host: FocusSurface | undefined,
+    source: FocusSurface,
+    hostReachable: boolean,
+): 'resume' | 'reward' | 'release' | 'ignore' {
+    if (decision === 'idle') {
+        return 'ignore';
+    }
+    if (decision === 'release') {
+        return 'release';
+    }
+    if (host !== undefined && host !== source && hostReachable) {
+        return 'release';
+    }
+    if (decision === 'resume') {
+        return 'resume';
+    }
+    return 'reward';
+}
+
+/** The pinned surface, or the first open one when that surface is gone. */
+export function focusDeliveryTarget(
+    host: FocusSurface | undefined,
+    reachable: readonly FocusSurface[],
+): FocusSurface | undefined {
+    if (host !== undefined && reachable.includes(host)) {
+        return host;
+    }
+    return reachable[0];
 }
 
 /**

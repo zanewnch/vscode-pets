@@ -598,6 +598,10 @@ export abstract class BasePetType implements IPetType {
         return false;
     }
 
+    dropTreat(): boolean {
+        return false;
+    }
+
     private enterFocusPose(): void {
         if (this.currentStateEnum === States.focus) {
             return;
