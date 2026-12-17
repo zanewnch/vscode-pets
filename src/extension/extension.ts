@@ -419,7 +419,7 @@ export function activate(context: vscode.ExtensionContext) {
         ),
     );
 
-    onPanelReady = registerLocalReactions(context, (message) => {
+    const reactions = registerLocalReactions(context, (message) => {
         let webview: vscode.Webview | undefined;
         try {
             webview = getWebview();
@@ -459,7 +459,9 @@ export function activate(context: vscode.ExtensionContext) {
         ) {
             void webview.postMessage({ command: message.command });
         }
-    }).onPanelReady;
+    });
+    onPanelReady = reactions.onPanelReady;
+    onFocusRewarded = reactions.onFocusRewarded;
 
     context.subscriptions.push(
         vscode.commands.registerCommand('vscode-pets.throw-ball', () => {
@@ -1208,11 +1210,15 @@ class PetWebviewContainer implements IPetPanel {
 }
 
 let onPanelReady: (stillFocusing: boolean) => void = () => undefined;
+let onFocusRewarded: (rewardId: number) => void = () => undefined;
 
 function handleWebviewMessage(message: WebviewMessage) {
     switch (message.command) {
         case 'panel-ready':
             onPanelReady(message.text === '1');
+            return;
+        case 'focus-rewarded':
+            onFocusRewarded(Number(message.text));
             return;
         case 'alert':
             void vscode.window.showErrorMessage(message.text);

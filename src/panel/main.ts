@@ -538,6 +538,10 @@ export function petPanelApp(
                         pet.pet.endFocus(false);
                     });
                     saveState(stateApi);
+                    stateApi?.postMessage({
+                        command: 'focus-rewarded',
+                        text: String(rewardId),
+                    });
                     break;
                 }
                 let treatGiven = false;
@@ -563,6 +567,12 @@ export function petPanelApp(
                     lastFocusReward = rewardId;
                 }
                 saveState(stateApi);
+                if (knownReward) {
+                    stateApi?.postMessage({
+                        command: 'focus-rewarded',
+                        text: String(rewardId),
+                    });
+                }
                 break;
             }
             case 'focus-cancel':

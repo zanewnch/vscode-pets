@@ -31,6 +31,7 @@ type ShellEndEvent = {
 
 const FOCUS_ENDS_KEY = 'vscode-pets.focusEndsAt';
 const FOCUS_ID_KEY = 'vscode-pets.focusId';
+const FOCUS_GRANTED_KEY = 'vscode-pets.focusGranted';
 
 function storedNumber(value: unknown): number | undefined {
     return typeof value === 'number' && Number.isFinite(value)
@@ -70,13 +71,18 @@ function taskSignal(
 export function registerLocalReactions(
     context: vscode.ExtensionContext,
     post: PanelPost,
-): { onPanelReady: (stillFocusing: boolean) => void } {
+): {
+    onPanelReady: (stillFocusing: boolean) => void;
+    onFocusRewarded: (rewardId: number) => void;
+} {
     const runs = new RunTracker();
     const focus = new SingleTimer();
     let focusTimer: ReturnType<typeof setTimeout> | undefined;
     let reminderTimer: ReturnType<typeof setTimeout> | undefined;
     let focusEndsAt = storedNumber(context.globalState.get(FOCUS_ENDS_KEY));
     let focusId = storedNumber(context.globalState.get(FOCUS_ID_KEY)) ?? 0;
+    let focusGranted =
+        storedNumber(context.globalState.get(FOCUS_GRANTED_KEY)) ?? 0;
 
     const isForegroundTest = (task: vscode.Task): boolean => {
         const signal = taskSignal(task, 'start');
@@ -104,12 +110,44 @@ export function registerLocalReactions(
         });
     };
 
+    const alreadyGranted = () => focusId > 0 && focusGranted === focusId;
+
+    const noteGranted = (rewardId: number) => {
+        if (
+            !Number.isInteger(rewardId) ||
+            rewardId !== focusId ||
+            rewardId <= 0
+        ) {
+            return;
+        }
+        focusGranted = rewardId;
+        void context.globalState.update(FOCUS_GRANTED_KEY, rewardId);
+        clearFocusTimer();
+        if (focus.running) {
+            focus.cancel();
+        }
+        if (focusEndsAt !== undefined) {
+            rememberFocus(undefined, focusId);
+        }
+    };
+
+    /** Keep a due marker until the panel confirms the treat was saved. */
+    const keepDue = () => {
+        if (focusId <= 0) {
+            focusId = 1;
+        }
+        if (focusEndsAt === undefined || focusEndsAt > Date.now()) {
+            rememberFocus(0, focusId);
+        }
+    };
+
     const armFocus = (endsAt: number) => {
         clearFocusTimer();
         const wait = Math.max(0, endsAt - Date.now());
         focusTimer = setTimeout(() => {
             focusTimer = undefined;
             if (focus.complete()) {
+                keepDue();
                 postFocusComplete();
             }
         }, wait);
@@ -218,11 +256,12 @@ export function registerLocalReactions(
             }
             clearFocusTimer();
             focus.cancel();
-            rememberFocus(undefined, focusId);
             if (finished) {
+                keepDue();
                 postFocusComplete();
                 return;
             }
+            rememberFocus(undefined, focusId);
             post({ command: 'focus-cancel' });
         }),
     );
@@ -268,6 +307,19 @@ export function registerLocalReactions(
     );
 
     const onPanelReady = (stillFocusing: boolean) => {
+        if (alreadyGranted()) {
+            clearFocusTimer();
+            if (focus.running) {
+                focus.cancel();
+            }
+            if (focusEndsAt !== undefined) {
+                rememberFocus(undefined, focusId);
+            }
+            if (stillFocusing) {
+                post({ command: 'focus-cancel' });
+            }
+            return;
+        }
         const decision = focusResume(focusEndsAt, Date.now(), stillFocusing);
         if (decision === 'resume' && focusEndsAt !== undefined) {
             if (!focus.running && focus.start()) {
@@ -281,12 +333,13 @@ export function registerLocalReactions(
             if (focus.running) {
                 focus.complete();
             }
-            if (focusId <= 0) {
-                focusId = 1;
-            }
-            rememberFocus(undefined, focusId);
+            keepDue();
             postFocusComplete();
         }
+    };
+
+    const onFocusRewarded = (rewardId: number) => {
+        noteGranted(rewardId);
     };
 
     context.subscriptions.push({
@@ -299,5 +352,5 @@ export function registerLocalReactions(
         },
     });
 
-    return { onPanelReady };
+    return { onPanelReady, onFocusRewarded };
 }

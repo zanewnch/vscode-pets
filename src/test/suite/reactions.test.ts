@@ -767,6 +767,14 @@ suite('Dog reactions', () => {
                     message.command === 'panel-ready' && message.text === '0',
             ),
         );
+        assert.strictEqual(
+            state.sent.filter(
+                (message) =>
+                    message.command === 'focus-rewarded' &&
+                    message.text === '4',
+            ).length,
+            2,
+        );
     });
 });
 
