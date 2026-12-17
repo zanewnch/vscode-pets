@@ -340,6 +340,22 @@ export abstract class BasePetType implements IPetType {
     }
 
     /**
+     * A ball or a running friend replaces a cursor chase, including one
+     * the writing pause is holding. Land on the floor or ledge first.
+     * The pause still resumes that chase when it ends by itself.
+     */
+    private endCursorChaseForTakeover() {
+        const chasingCursor =
+            this.currentStateEnum === States.chaseCursor ||
+            (this.currentStateEnum === States.writingNotice &&
+                this.holdStateEnum === States.chaseCursor);
+        this.abandonWritingNotice();
+        if (chasingCursor) {
+            this.landOnSurface();
+        }
+    }
+
+    /**
      * Editor text changed. Only 小黑狗 and 布丁狗 pause.
      * Ball chase and friend chase keep going. A cursor chase is held
      * and resumed. The bubble is only the fixed line.
@@ -433,10 +449,7 @@ export abstract class BasePetType implements IPetType {
     }
 
     chase(ballState: BallState, canvas: HTMLCanvasElement) {
-        this.abandonWritingNotice();
-        if (this.currentStateEnum === States.chaseCursor) {
-            this.landOnSurface();
-        }
+        this.endCursorChaseForTakeover();
         this.currentStateEnum = States.chase;
         this.currentState = new ChaseState(this, ballState, canvas);
     }
@@ -488,10 +501,7 @@ export abstract class BasePetType implements IPetType {
                 this.friend?.isPlaying &&
                 !isStateAboveGround(this.currentStateEnum)
             ) {
-                this.abandonWritingNotice();
-                if (this.currentStateEnum === States.chaseCursor) {
-                    this.landOnSurface();
-                }
+                this.endCursorChaseForTakeover();
                 this.currentState = resolveState(States.chaseFriend, this);
                 this.currentStateEnum = States.chaseFriend;
                 return;
