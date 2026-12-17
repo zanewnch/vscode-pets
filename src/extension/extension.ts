@@ -419,47 +419,68 @@ export function activate(context: vscode.ExtensionContext) {
         ),
     );
 
-    const reactions = registerLocalReactions(context, (message) => {
-        let webview: vscode.Webview | undefined;
-        try {
-            webview = getWebview();
-        } catch {
-            return;
-        }
-        if (!webview) {
-            return;
-        }
-        if (message.command === 'local-reaction') {
-            const safe = localReactionMessage(message.reaction);
-            if (safe) {
-                void webview.postMessage(safe);
+    const reactions = registerLocalReactions(
+        context,
+        (message) => {
+            let webview: vscode.Webview | undefined;
+            try {
+                if (message.target === 'explorer') {
+                    webview = webviewViewProvider?.getWebview();
+                } else if (message.target === 'panel') {
+                    webview = PetPanel.currentPanel?.getWebview();
+                } else {
+                    webview = getWebview();
+                }
+            } catch {
+                return;
             }
-            return;
-        }
-        if (message.command === 'reminder') {
-            const safe = reminderMessage(message.text);
-            if (safe) {
-                void webview.postMessage(safe);
+            if (!webview) {
+                return;
             }
-            return;
-        }
-        if (message.command === 'focus-complete') {
-            const rewardId = Number(message.text);
-            void webview.postMessage(
-                Number.isInteger(rewardId) && rewardId > 0
-                    ? { command: 'focus-complete', text: String(rewardId) }
-                    : { command: 'focus-complete' },
-            );
-            return;
-        }
-        if (
-            message.command === 'focus-start' ||
-            message.command === 'focus-cancel' ||
-            message.command === 'feed-treat'
-        ) {
-            void webview.postMessage({ command: message.command });
-        }
-    });
+            if (message.command === 'local-reaction') {
+                const safe = localReactionMessage(message.reaction);
+                if (safe) {
+                    void webview.postMessage(safe);
+                }
+                return;
+            }
+            if (message.command === 'reminder') {
+                const safe = reminderMessage(message.text);
+                if (safe) {
+                    void webview.postMessage(safe);
+                }
+                return;
+            }
+            if (message.command === 'focus-complete') {
+                const rewardId = Number(message.text);
+                void webview.postMessage(
+                    Number.isInteger(rewardId) && rewardId > 0
+                        ? { command: 'focus-complete', text: String(rewardId) }
+                        : { command: 'focus-complete' },
+                );
+                return;
+            }
+            if (
+                message.command === 'focus-start' ||
+                message.command === 'focus-cancel' ||
+                message.command === 'feed-treat'
+            ) {
+                void webview.postMessage({ command: message.command });
+            }
+        },
+        () => {
+            if (
+                getConfigurationPosition() === ExtPosition.explorer &&
+                webviewViewProvider
+            ) {
+                return 'explorer';
+            }
+            if (PetPanel.currentPanel) {
+                return 'panel';
+            }
+            return undefined;
+        },
+    );
     onPanelReady = reactions.onPanelReady;
     onFocusRewarded = reactions.onFocusRewarded;
 
@@ -1209,14 +1230,28 @@ class PetWebviewContainer implements IPetPanel {
     }
 }
 
-let onPanelReady: (stillFocusing: boolean) => void = () => undefined;
+let onPanelReady: (
+    stillFocusing: boolean,
+    reportedReward: number,
+    source: 'explorer' | 'panel',
+) => void = () => undefined;
 let onFocusRewarded: (rewardId: number) => void = () => undefined;
 
-function handleWebviewMessage(message: WebviewMessage) {
+function handleWebviewMessage(
+    message: WebviewMessage,
+    source: 'explorer' | 'panel',
+) {
     switch (message.command) {
-        case 'panel-ready':
-            onPanelReady(message.text === '1');
+        case 'panel-ready': {
+            const [pose, reward] = message.text.split(':');
+            const reported = Number(reward);
+            onPanelReady(
+                pose === '1',
+                Number.isInteger(reported) && reported > 0 ? reported : 0,
+                source,
+            );
             return;
+        }
         case 'focus-rewarded':
             onFocusRewarded(Number(message.text));
             return;
@@ -1359,7 +1394,9 @@ class PetPanel extends PetWebviewContainer implements IPetPanel {
 
         // Handle messages from the webview
         this._panel.webview.onDidReceiveMessage(
-            handleWebviewMessage,
+            (message) => {
+                handleWebviewMessage(message, 'panel');
+            },
             null,
             this._disposables,
         );
@@ -1406,7 +1443,9 @@ class PetWebviewViewProvider extends PetWebviewContainer {
         webviewView.webview.html = this._getHtmlForWebview(webviewView.webview);
 
         webviewView.webview.onDidReceiveMessage(
-            handleWebviewMessage,
+            (message) => {
+                handleWebviewMessage(message, 'explorer');
+            },
             null,
             this._disposables,
         );

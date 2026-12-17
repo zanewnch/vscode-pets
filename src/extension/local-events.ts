@@ -4,6 +4,9 @@ import {
     durationMs,
     FOCUS_MINUTES,
     focusResume,
+    focusRewardAudience,
+    focusStartDecision,
+    FocusSurface,
     localReactionMessage,
     LocalReaction,
     normalizeReminder,
@@ -18,6 +21,7 @@ export type PanelPost = (message: {
     command: string;
     reaction?: LocalReaction;
     text?: string;
+    target?: FocusSurface;
 }) => void;
 
 type ShellStartEvent = {
@@ -32,6 +36,7 @@ type ShellEndEvent = {
 const FOCUS_ENDS_KEY = 'vscode-pets.focusEndsAt';
 const FOCUS_ID_KEY = 'vscode-pets.focusId';
 const FOCUS_GRANTED_KEY = 'vscode-pets.focusGranted';
+const FOCUS_HOST_KEY = 'vscode-pets.focusHost';
 
 function storedNumber(value: unknown): number | undefined {
     return typeof value === 'number' && Number.isFinite(value)
@@ -71,8 +76,13 @@ function taskSignal(
 export function registerLocalReactions(
     context: vscode.ExtensionContext,
     post: PanelPost,
+    activeSurface: () => FocusSurface | undefined,
 ): {
-    onPanelReady: (stillFocusing: boolean) => void;
+    onPanelReady: (
+        stillFocusing: boolean,
+        reportedReward: number,
+        source: FocusSurface,
+    ) => void;
     onFocusRewarded: (rewardId: number) => void;
 } {
     const runs = new RunTracker();
@@ -83,6 +93,11 @@ export function registerLocalReactions(
     let focusId = storedNumber(context.globalState.get(FOCUS_ID_KEY)) ?? 0;
     let focusGranted =
         storedNumber(context.globalState.get(FOCUS_GRANTED_KEY)) ?? 0;
+    const storedHost = context.globalState.get(FOCUS_HOST_KEY);
+    let rewardHost: FocusSurface | undefined =
+        storedHost === 'explorer' || storedHost === 'panel'
+            ? storedHost
+            : undefined;
 
     const isForegroundTest = (task: vscode.Task): boolean => {
         const signal = taskSignal(task, 'start');
@@ -107,6 +122,7 @@ export function registerLocalReactions(
         post({
             command: 'focus-complete',
             text: focusId > 0 ? String(focusId) : undefined,
+            target: ensureHost(),
         });
     };
 
@@ -129,6 +145,23 @@ export function registerLocalReactions(
         if (focusEndsAt !== undefined) {
             rememberFocus(undefined, focusId);
         }
+        rewardHost = undefined;
+        void context.globalState.update(FOCUS_HOST_KEY, undefined);
+    };
+
+    const pinHost = (source: FocusSurface) => {
+        rewardHost = source;
+        void context.globalState.update(FOCUS_HOST_KEY, source);
+    };
+
+    const ensureHost = (): FocusSurface | undefined => {
+        if (rewardHost === undefined) {
+            const active = activeSurface();
+            if (active !== undefined) {
+                pinHost(active);
+            }
+        }
+        return rewardHost;
     };
 
     /** Keep a due marker until the panel confirms the treat was saved. */
@@ -224,8 +257,19 @@ export function registerLocalReactions(
 
     context.subscriptions.push(
         vscode.commands.registerCommand('vscode-pets.start-focus', async () => {
-            if (focus.running) {
+            const decision = focusStartDecision(
+                focus.running,
+                focusEndsAt,
+                Date.now(),
+                alreadyGranted(),
+            );
+            if (decision === 'running') {
                 void vscode.window.showInformationMessage('已經在專注');
+                return;
+            }
+            if (decision === 'deliver') {
+                postFocusComplete();
+                void vscode.window.showInformationMessage('先收下這次的點心');
                 return;
             }
             const picked = await vscode.window.showQuickPick(
@@ -306,7 +350,14 @@ export function registerLocalReactions(
         ),
     );
 
-    const onPanelReady = (stillFocusing: boolean) => {
+    const onPanelReady = (
+        stillFocusing: boolean,
+        reportedReward: number,
+        source: FocusSurface,
+    ) => {
+        if (reportedReward === focusId && focusId > 0) {
+            noteGranted(reportedReward);
+        }
         if (alreadyGranted()) {
             clearFocusTimer();
             if (focus.running) {
@@ -316,7 +367,7 @@ export function registerLocalReactions(
                 rememberFocus(undefined, focusId);
             }
             if (stillFocusing) {
-                post({ command: 'focus-cancel' });
+                post({ command: 'focus-cancel', target: source });
             }
             return;
         }
@@ -325,10 +376,17 @@ export function registerLocalReactions(
             if (!focus.running && focus.start()) {
                 armFocus(focusEndsAt);
             }
-            post({ command: 'focus-start' });
+            post({ command: 'focus-start', target: source });
             return;
         }
         if (decision === 'complete') {
+            const audience = focusRewardAudience(rewardHost, source);
+            if (audience === 'ignore') {
+                return;
+            }
+            if (audience === 'pin') {
+                pinHost(source);
+            }
             clearFocusTimer();
             if (focus.running) {
                 focus.complete();

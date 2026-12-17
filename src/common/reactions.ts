@@ -106,6 +106,38 @@ export function focusResume(
     return stillFocusing ? 'complete' : 'idle';
 }
 
+export type FocusSurface = 'explorer' | 'panel';
+
+/** A due treat is delivered again to the surface that first received it. */
+export function focusRewardAudience(
+    host: FocusSurface | undefined,
+    source: FocusSurface,
+): 'pin' | 'retry' | 'ignore' {
+    if (host === undefined) {
+        return 'pin';
+    }
+    return host === source ? 'retry' : 'ignore';
+}
+
+/**
+ * A finished session that the panel has not confirmed still owns the timer.
+ * Starting another one would replace that treat.
+ */
+export function focusStartDecision(
+    running: boolean,
+    endsAt: number | undefined,
+    now: number,
+    granted: boolean,
+): 'running' | 'deliver' | 'start' {
+    if (running || (typeof endsAt === 'number' && endsAt > now)) {
+        return 'running';
+    }
+    if (!granted && typeof endsAt === 'number' && endsAt <= now) {
+        return 'deliver';
+    }
+    return 'start';
+}
+
 export function classifyTaskGroup(
     groupId: string | undefined,
     script: string | undefined,

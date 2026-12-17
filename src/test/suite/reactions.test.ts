@@ -15,6 +15,8 @@ import {
     classifyTaskGroup,
     durationMs,
     focusResume,
+    focusRewardAudience,
+    focusStartDecision,
     LINE_FAIL,
     LINE_FED,
     LINE_FOCUS_DONE,
@@ -294,6 +296,22 @@ suite('Local reactions', () => {
         assert.strictEqual(focusResume(400, 400, false), 'complete');
         assert.strictEqual(focusResume(undefined, 400, true), 'complete');
         assert.strictEqual(focusResume(undefined, 400, false), 'idle');
+        assert.strictEqual(focusRewardAudience(undefined, 'explorer'), 'pin');
+        assert.strictEqual(
+            focusRewardAudience('explorer', 'explorer'),
+            'retry',
+        );
+        assert.strictEqual(focusRewardAudience('explorer', 'panel'), 'ignore');
+        assert.strictEqual(
+            focusStartDecision(true, undefined, 400, false),
+            'running',
+        );
+        assert.strictEqual(
+            focusStartDecision(false, 800, 400, false),
+            'running',
+        );
+        assert.strictEqual(focusStartDecision(false, 0, 400, false), 'deliver');
+        assert.strictEqual(focusStartDecision(false, 0, 400, true), 'start');
     });
 
     test('focus spends 精力 and a treat raises only 飽食', () => {
@@ -764,7 +782,7 @@ suite('Dog reactions', () => {
         assert.ok(
             state.sent.some(
                 (message) =>
-                    message.command === 'panel-ready' && message.text === '0',
+                    message.command === 'panel-ready' && message.text === '0:0',
             ),
         );
         assert.strictEqual(

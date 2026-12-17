@@ -614,6 +614,6 @@ export function petPanelApp(
 
     stateApi?.postMessage({
         command: 'panel-ready',
-        text: focusPose ? '1' : '0',
+        text: `${focusPose ? '1' : '0'}:${lastFocusReward}`,
     });
 }
