@@ -312,6 +312,43 @@ suite('Cursor chase oneko motions', () => {
         assert.strictEqual(leaving.pet.currentStateEnum, States.sitIdle);
     });
 
+    test('A ball or a running friend lands a chase the writing pause held in the air', () => {
+        const ball = createPet(PetType.blackDog, PetColor.black, 'Mochi');
+        ball.pet.positionLeft(180);
+        ball.pet.positionBottom(40);
+        pointAt(180, 240);
+        for (let frame = 0; frame < 8; frame++) {
+            ball.pet.nextFrame();
+        }
+        assert.ok(ball.pet.bottom > 40);
+        assert.strictEqual(ball.pet.noticeEditorWriting(), true);
+        assert.strictEqual(ball.pet.currentStateEnum, States.writingNotice);
+        const canvas = document.createElement('canvas');
+        canvas.height = 400;
+        ball.pet.chase(new BallState(ball.pet.left, 100, 0, 0), canvas);
+        assert.strictEqual(ball.pet.bottom, ball.pet.floor);
+        assert.strictEqual(ball.pet.currentStateEnum, States.chase);
+        assert.strictEqual(ball.speech.style.display, 'none');
+
+        const paused = createPet(PetType.blackDog, PetColor.black, 'Kuro');
+        paused.pet.positionLeft(180);
+        paused.pet.positionBottom(40);
+        pointAt(180, 240);
+        for (let frame = 0; frame < 8; frame++) {
+            paused.pet.nextFrame();
+        }
+        assert.ok(paused.pet.bottom > 40);
+        assert.strictEqual(paused.pet.noticeEditorWriting(), true);
+        const friend = createPet(PetType.puddingDog, PetColor.yellow, 'Luna');
+        friend.pet.recoverState({ currentStateEnum: States.runLeft });
+        assert.ok(friend.pet.isPlaying);
+        assert.ok(paused.pet.makeFriendsWith(friend.pet));
+        paused.pet.nextFrame();
+        assert.strictEqual(paused.pet.bottom, paused.pet.floor);
+        assert.strictEqual(paused.pet.currentStateEnum, States.chaseFriend);
+        assert.strictEqual(paused.speech.style.display, 'none');
+    });
+
     test('Chasing the pointer does not count as playing, so friends stay out', () => {
         const leader = createPet(PetType.blackDog, PetColor.black, 'Zane');
         const friend = createPet(PetType.puddingDog, PetColor.yellow, 'Luna');
