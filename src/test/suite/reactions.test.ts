@@ -14,6 +14,7 @@ import {
     BUBBLE_MS,
     classifyTaskGroup,
     durationMs,
+    focusResume,
     LINE_FAIL,
     LINE_FED,
     LINE_FOCUS_DONE,
@@ -289,6 +290,10 @@ suite('Local reactions', () => {
         assert.strictEqual(timer.cancel(), false);
         assert.strictEqual(timer.start(), true);
         assert.strictEqual(timer.cancel(), true);
+        assert.strictEqual(focusResume(1_000, 400, false), 'resume');
+        assert.strictEqual(focusResume(400, 400, false), 'complete');
+        assert.strictEqual(focusResume(undefined, 400, true), 'complete');
+        assert.strictEqual(focusResume(undefined, 400, false), 'idle');
     });
 
     test('focus spends 精力 and a treat raises only 飽食', () => {
@@ -721,6 +726,47 @@ suite('Dog reactions', () => {
         assert.strictEqual(dogPet.pendingTreats, 1);
         assert.strictEqual(pudding.pet.pendingTreats, 0);
         assert.strictEqual(dogPet.vitals.satiety, VITAL_START);
+    });
+
+    test('the same focus completion does not give a second treat', () => {
+        const state = new MockState();
+        panel.allPets.reset();
+        panel.petPanelApp(
+            'https://test.com',
+            Theme.none,
+            ColorThemeKind.dark,
+            PetColor.black,
+            PetSize.medium,
+            PetType.blackDog,
+            false,
+            false,
+            state,
+        );
+        window.dispatchEvent(
+            new window.MessageEvent('message', {
+                data: { command: 'focus-complete', text: '4' },
+            }),
+        );
+        const dog = panel.allPets.pets.find(
+            (pet) => pet.type === PetType.blackDog,
+        );
+        assert.ok(dog);
+        const dogPet = dog.pet;
+        assert.ok(dogPet instanceof VitalsPet);
+        assert.strictEqual(dogPet.pendingTreats, 1);
+        window.dispatchEvent(
+            new window.MessageEvent('message', {
+                data: { command: 'focus-complete', text: '4' },
+            }),
+        );
+        assert.strictEqual(dogPet.pendingTreats, 1);
+        assert.strictEqual(dog.speech.textContent, LINE_FOCUS_DONE);
+        assert.ok(
+            state.sent.some(
+                (message) =>
+                    message.command === 'panel-ready' && message.text === '0',
+            ),
+        );
     });
 });
 

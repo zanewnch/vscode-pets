@@ -3,6 +3,7 @@ import {
     classifyTaskGroup,
     durationMs,
     FOCUS_MINUTES,
+    focusResume,
     localReactionMessage,
     LocalReaction,
     normalizeReminder,
@@ -27,6 +28,15 @@ type ShellEndEvent = {
     execution: object;
     exitCode: number | undefined;
 };
+
+const FOCUS_ENDS_KEY = 'vscode-pets.focusEndsAt';
+const FOCUS_ID_KEY = 'vscode-pets.focusId';
+
+function storedNumber(value: unknown): number | undefined {
+    return typeof value === 'number' && Number.isFinite(value)
+        ? value
+        : undefined;
+}
 
 function postReaction(post: PanelPost, reaction: LocalReaction | undefined) {
     if (!reaction) {
@@ -60,11 +70,13 @@ function taskSignal(
 export function registerLocalReactions(
     context: vscode.ExtensionContext,
     post: PanelPost,
-): { onPanelReady: () => void } {
+): { onPanelReady: (stillFocusing: boolean) => void } {
     const runs = new RunTracker();
     const focus = new SingleTimer();
     let focusTimer: ReturnType<typeof setTimeout> | undefined;
     let reminderTimer: ReturnType<typeof setTimeout> | undefined;
+    let focusEndsAt = storedNumber(context.globalState.get(FOCUS_ENDS_KEY));
+    let focusId = storedNumber(context.globalState.get(FOCUS_ID_KEY)) ?? 0;
 
     const isForegroundTest = (task: vscode.Task): boolean => {
         const signal = taskSignal(task, 'start');
@@ -77,6 +89,39 @@ export function registerLocalReactions(
             focusTimer = undefined;
         }
     };
+
+    const rememberFocus = (endsAt: number | undefined, id: number) => {
+        focusEndsAt = endsAt;
+        focusId = id;
+        void context.globalState.update(FOCUS_ENDS_KEY, endsAt);
+        void context.globalState.update(FOCUS_ID_KEY, id);
+    };
+
+    const postFocusComplete = () => {
+        post({
+            command: 'focus-complete',
+            text: focusId > 0 ? String(focusId) : undefined,
+        });
+    };
+
+    const armFocus = (endsAt: number) => {
+        clearFocusTimer();
+        const wait = Math.max(0, endsAt - Date.now());
+        focusTimer = setTimeout(() => {
+            focusTimer = undefined;
+            if (focus.complete()) {
+                postFocusComplete();
+            }
+        }, wait);
+    };
+
+    if (
+        focusEndsAt !== undefined &&
+        focusEndsAt > Date.now() &&
+        focus.start()
+    ) {
+        armFocus(focusEndsAt);
+    }
 
     context.subscriptions.push(
         vscode.tasks.onDidStartTask((event) => {
@@ -156,23 +201,28 @@ export function registerLocalReactions(
             if (wait === undefined || !focus.start()) {
                 return;
             }
+            const endsAt = Date.now() + wait;
+            rememberFocus(endsAt, focusId + 1);
             post({ command: 'focus-start' });
-            focusTimer = setTimeout(() => {
-                focusTimer = undefined;
-                if (focus.complete()) {
-                    post({ command: 'focus-complete' });
-                }
-            }, wait);
+            armFocus(endsAt);
         }),
     );
 
     context.subscriptions.push(
         vscode.commands.registerCommand('vscode-pets.cancel-focus', () => {
-            if (!focus.cancel()) {
+            const finished =
+                focusEndsAt !== undefined && focusEndsAt <= Date.now();
+            if (!focus.running && focusEndsAt === undefined) {
                 void vscode.window.showInformationMessage('現在沒有專注');
                 return;
             }
             clearFocusTimer();
+            focus.cancel();
+            rememberFocus(undefined, focusId);
+            if (finished) {
+                postFocusComplete();
+                return;
+            }
             post({ command: 'focus-cancel' });
         }),
     );
@@ -217,9 +267,25 @@ export function registerLocalReactions(
         ),
     );
 
-    const onPanelReady = () => {
-        if (focus.running) {
+    const onPanelReady = (stillFocusing: boolean) => {
+        const decision = focusResume(focusEndsAt, Date.now(), stillFocusing);
+        if (decision === 'resume' && focusEndsAt !== undefined) {
+            if (!focus.running && focus.start()) {
+                armFocus(focusEndsAt);
+            }
             post({ command: 'focus-start' });
+            return;
+        }
+        if (decision === 'complete') {
+            clearFocusTimer();
+            if (focus.running) {
+                focus.complete();
+            }
+            if (focusId <= 0) {
+                focusId = 1;
+            }
+            rememberFocus(undefined, focusId);
+            postFocusComplete();
         }
     };
 

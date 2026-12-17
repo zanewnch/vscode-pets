@@ -443,10 +443,18 @@ export function activate(context: vscode.ExtensionContext) {
             }
             return;
         }
+        if (message.command === 'focus-complete') {
+            const rewardId = Number(message.text);
+            void webview.postMessage(
+                Number.isInteger(rewardId) && rewardId > 0
+                    ? { command: 'focus-complete', text: String(rewardId) }
+                    : { command: 'focus-complete' },
+            );
+            return;
+        }
         if (
             message.command === 'focus-start' ||
             message.command === 'focus-cancel' ||
-            message.command === 'focus-complete' ||
             message.command === 'feed-treat'
         ) {
             void webview.postMessage({ command: message.command });
@@ -1199,12 +1207,12 @@ class PetWebviewContainer implements IPetPanel {
     }
 }
 
-let onPanelReady: () => void = () => undefined;
+let onPanelReady: (stillFocusing: boolean) => void = () => undefined;
 
 function handleWebviewMessage(message: WebviewMessage) {
     switch (message.command) {
         case 'panel-ready':
-            onPanelReady();
+            onPanelReady(message.text === '1');
             return;
         case 'alert':
             void vscode.window.showErrorMessage(message.text);

@@ -86,6 +86,8 @@ export class PetPanelState {
     petCounter: number | undefined;
     /** The one focus timer was running when the panel last saved. */
     focusPose?: boolean;
+    /** The focus session that already gave its one treat. */
+    lastFocusReward?: number;
 }
 
 export enum HorizontalDirection {

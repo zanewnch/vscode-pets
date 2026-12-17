@@ -51,6 +51,7 @@ export function notifyEditorTextChanged(): void {
 }
 var petCounter: number;
 var focusPose = false;
+var lastFocusReward = 0;
 var panelMessageListener: ((event: MessageEvent) => void) | undefined;
 
 function handleMouseOver(e: MouseEvent) {
@@ -174,6 +175,7 @@ export function saveState(stateApi?: VscodeStateApi) {
     });
     state.petCounter = petCounter;
     state.focusPose = focusPose;
+    state.lastFocusReward = lastFocusReward > 0 ? lastFocusReward : undefined;
     stateApi?.setState(state);
 }
 
@@ -329,6 +331,12 @@ export function petPanelApp(
     // New session
     var state = stateApi?.getState();
     focusPose = state?.focusPose === true;
+    lastFocusReward =
+        typeof state?.lastFocusReward === 'number' &&
+        Number.isInteger(state.lastFocusReward) &&
+        state.lastFocusReward > 0
+            ? state.lastFocusReward
+            : 0;
     if (!state) {
         console.log('No state, starting a new session.');
         petCounter = 1;
@@ -522,7 +530,16 @@ export function petPanelApp(
                 saveState(stateApi);
                 break;
             case 'focus-complete': {
+                const rewardId = Number(message.text);
+                const knownReward = Number.isInteger(rewardId) && rewardId > 0;
                 focusPose = false;
+                if (knownReward && rewardId === lastFocusReward) {
+                    allPets.pets.forEach((pet) => {
+                        pet.pet.endFocus(false);
+                    });
+                    saveState(stateApi);
+                    break;
+                }
                 let treatGiven = false;
                 allPets.pets.forEach((pet) => {
                     if (!pet.pet.endFocus(true)) {
@@ -541,6 +558,9 @@ export function petPanelApp(
                             treatGiven = pet.pet.giveTreat();
                         }
                     }
+                }
+                if (knownReward) {
+                    lastFocusReward = rewardId;
                 }
                 saveState(stateApi);
                 break;
@@ -584,6 +604,6 @@ export function petPanelApp(
 
     stateApi?.postMessage({
         command: 'panel-ready',
-        text: '',
+        text: focusPose ? '1' : '0',
     });
 }

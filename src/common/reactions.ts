@@ -90,6 +90,22 @@ export function durationMs(minutes: number): number | undefined {
     return minutes * 60_000;
 }
 
+/**
+ * The countdown is kept outside the pets view, so a reload has to decide
+ * from the saved deadline. A past deadline, or a pose left behind with no
+ * deadline, finishes. A future deadline continues.
+ */
+export function focusResume(
+    endsAt: number | undefined,
+    now: number,
+    stillFocusing: boolean,
+): 'resume' | 'complete' | 'idle' {
+    if (typeof endsAt === 'number' && Number.isFinite(endsAt)) {
+        return endsAt > now ? 'resume' : 'complete';
+    }
+    return stillFocusing ? 'complete' : 'idle';
+}
+
 export function classifyTaskGroup(
     groupId: string | undefined,
     script: string | undefined,
