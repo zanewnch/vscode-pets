@@ -2072,8 +2072,12 @@ suite('Bongo input poses', () => {
     test('Falls back to a GIF the pet actually has', () => {
         assert.strictEqual(spriteForPet('black-dog', 'lie'), 'lie');
         assert.strictEqual(spriteForPet('pudding-dog', 'swipe'), 'swipe');
-        assert.strictEqual(spriteForPet('turtle', 'swipe'), 'walk');
-        assert.strictEqual(spriteForPet('deno', 'walk_fast'), 'swipe');
+        assert.strictEqual(spriteForPet('turtle', 'swipe'), 'swipe');
+        assert.strictEqual(spriteForPet('turtle', 'walk_fast'), 'walk_fast');
+        assert.strictEqual(spriteForPet('deno', 'walk_fast'), 'walk_fast');
+        assert.strictEqual(spriteForPet('raccoon', 'walk_fast'), 'walk_fast');
+        assert.strictEqual(spriteForPet('fox', 'lie'), 'lie');
+        assert.strictEqual(spriteForPet('monkey', 'walk_fast'), 'swipe');
         assert.strictEqual(spriteForPet('rocky', 'with_ball'), 'swipe');
     });
 
@@ -2172,6 +2176,72 @@ suite('Bongo input poses', () => {
         } finally {
             setPointerClientX(undefined);
         }
+    });
+
+    test('A chase keeps the floor action a pose already saved', () => {
+        function blackDog(name: string) {
+            const pet = pets.createPet(
+                PetType.blackDog,
+                document.createElement('img'),
+                document.createElement('div'),
+                document.createElement('div'),
+                PetSize.small,
+                40,
+                0,
+                path.join(extensionRoot, 'media', 'black-dog', 'black'),
+                0,
+                name,
+            );
+            assert.ok(pet instanceof BlackDog);
+            return pet;
+        }
+        const canvas = document.createElement('canvas');
+        canvas.height = 400;
+        const ball = new BallState(10, 10, 0, 0);
+
+        const posing = blackDog('Zane');
+        posing.recoverState({ currentStateEnum: States.walkRight });
+        posing.playBongo(actionForKeyboard('KeyA'));
+        posing.chase(ball, canvas);
+        assert.strictEqual(posing.currentStateEnum, States.chase);
+        assert.strictEqual(
+            posing.getState().currentStateEnum,
+            States.walkRight,
+        );
+
+        const waving = blackDog('Kuro');
+        waving.recoverState({ currentStateEnum: States.walkLeft });
+        waving.swipe();
+        waving.chase(ball, canvas);
+        assert.strictEqual(waving.getState().currentStateEnum, States.walkLeft);
+
+        const following = blackDog('Shadow');
+        setPointerClientX(400);
+        try {
+            following.recoverState({ currentStateEnum: States.sitIdle });
+            following.nextFrame();
+            assert.strictEqual(following.currentStateEnum, States.chaseCursor);
+            following.chase(ball, canvas);
+            assert.strictEqual(
+                following.getState().currentStateEnum,
+                States.sitIdle,
+            );
+        } finally {
+            setPointerClientX(undefined);
+        }
+
+        const leader = blackDog('Luna');
+        const buddy = blackDog('Mochi');
+        leader.recoverState({ currentStateEnum: States.walkRight });
+        leader.playBongo(actionForKeyboard('KeyA'));
+        buddy.recoverState({ currentStateEnum: States.runRight });
+        assert.ok(leader.makeFriendsWith(buddy));
+        leader.nextFrame();
+        assert.strictEqual(leader.currentStateEnum, States.chaseFriend);
+        assert.strictEqual(
+            leader.getState().currentStateEnum,
+            States.walkRight,
+        );
     });
 
     test('Panel keydown uses the existing GIF and editor ids round-trip', () => {

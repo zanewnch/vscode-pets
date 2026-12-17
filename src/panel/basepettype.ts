@@ -195,13 +195,16 @@ export abstract class BasePetType implements IPetType {
     }
 
     getState(): PetInstanceState {
-        // Swipe keeps the interrupted state in holdStateEnum.
-        // Cursor chase keeps the wander state and is not in the sequence.
-        const wandered =
+        // A wave or bongo pose keeps the floor action in holdStateEnum.
+        // Cursor chase keeps it in wanderStateEnum. Ball chase and friend
+        // chase are not restored by resolveState, so a save during either
+        // one keeps that floor action instead of the chase itself.
+        const keepFloor =
             this.currentStateEnum === States.chaseCursor ||
-            this.currentStateEnum === States.bongo
-                ? this.wanderStateEnum
-                : undefined;
+            this.currentStateEnum === States.bongo ||
+            this.currentStateEnum === States.chase ||
+            this.currentStateEnum === States.chaseFriend;
+        const wandered = keepFloor ? this.wanderStateEnum : undefined;
         return {
             currentStateEnum:
                 this.holdStateEnum ?? wandered ?? this.currentStateEnum,
@@ -448,10 +451,6 @@ export abstract class BasePetType implements IPetType {
 
     chase(ballState: BallState, canvas: HTMLCanvasElement) {
         this.abandonWritingNotice();
-        this.holdState = undefined;
-        this.holdStateEnum = undefined;
-        this.wanderState = undefined;
-        this.wanderStateEnum = undefined;
         this.currentStateEnum = States.chase;
         this.currentState = new ChaseState(this, ballState, canvas);
     }
@@ -533,10 +532,6 @@ export abstract class BasePetType implements IPetType {
                 !isStateAboveGround(this.currentStateEnum)
             ) {
                 this.abandonWritingNotice();
-                this.holdState = undefined;
-                this.holdStateEnum = undefined;
-                this.wanderState = undefined;
-                this.wanderStateEnum = undefined;
                 this.currentState = resolveState(States.chaseFriend, this);
                 this.currentStateEnum = States.chaseFriend;
                 return;

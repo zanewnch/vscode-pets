@@ -253,6 +253,7 @@ const HAS_LIE = new Set([
     'pudding-dog',
     'bunny',
     'dog',
+    'fox',
     'panda',
     'raccoon',
     'totoro',
@@ -260,13 +261,10 @@ const HAS_LIE = new Set([
 ]);
 
 const WITHOUT: Record<string, readonly BongoSprite[]> = {
-    deno: ['walk_fast'],
     monkey: ['walk_fast'],
-    raccoon: ['walk_fast'],
     rocky: ['with_ball'],
     skeleton: ['walk_fast'],
     totoro: ['walk_fast'],
-    turtle: ['swipe', 'walk_fast'],
 };
 
 const SPRITE_FALLBACK: readonly BongoSprite[] = [
