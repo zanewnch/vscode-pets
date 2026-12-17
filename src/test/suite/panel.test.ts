@@ -2244,6 +2244,45 @@ suite('Bongo input poses', () => {
         );
     });
 
+    test('A later chase saves the floor action it just interrupted', () => {
+        const pet = pets.createPet(
+            PetType.blackDog,
+            document.createElement('img'),
+            document.createElement('div'),
+            document.createElement('div'),
+            PetSize.small,
+            40,
+            0,
+            path.join(extensionRoot, 'media', 'black-dog', 'black'),
+            0,
+            'Zane',
+        );
+        assert.ok(pet instanceof BlackDog);
+        const canvas = document.createElement('canvas');
+        canvas.height = 400;
+        setPointerClientX(400);
+        try {
+            pet.recoverState({ currentStateEnum: States.walkRight });
+            pet.nextFrame();
+            assert.strictEqual(pet.currentStateEnum, States.chaseCursor);
+            const firstBall = new BallState(10, 10, 0, 0);
+            pet.chase(firstBall, canvas);
+            assert.strictEqual(
+                pet.getState().currentStateEnum,
+                States.walkRight,
+            );
+            firstBall.paused = true;
+            pet.nextFrame();
+            assert.notStrictEqual(pet.currentStateEnum, States.chase);
+        } finally {
+            setPointerClientX(undefined);
+        }
+        pet.recoverState({ currentStateEnum: States.runLeft });
+        pet.chase(new BallState(10, 10, 0, 0), canvas);
+        assert.strictEqual(pet.currentStateEnum, States.chase);
+        assert.strictEqual(pet.getState().currentStateEnum, States.runLeft);
+    });
+
     test('Panel keydown uses the existing GIF and editor ids round-trip', () => {
         const mockState = new MockState();
         panel.allPets.reset();
