@@ -90,6 +90,8 @@ export class PetPanelState {
     focusPose?: boolean;
     /** The focus session that already gave its one treat. */
     lastFocusReward?: number;
+    /** That treat was eaten here. A dropped copy does not set this. */
+    eatenFocusReward?: number;
 }
 
 export enum HorizontalDirection {

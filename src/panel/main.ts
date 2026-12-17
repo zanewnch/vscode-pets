@@ -52,6 +52,7 @@ export function notifyEditorTextChanged(): void {
 var petCounter: number;
 var focusPose = false;
 var lastFocusReward = 0;
+var eatenFocusReward = 0;
 var panelMessageListener: ((event: MessageEvent) => void) | undefined;
 
 function handleMouseOver(e: MouseEvent) {
@@ -176,6 +177,8 @@ export function saveState(stateApi?: VscodeStateApi) {
     state.petCounter = petCounter;
     state.focusPose = focusPose;
     state.lastFocusReward = lastFocusReward > 0 ? lastFocusReward : undefined;
+    state.eatenFocusReward =
+        eatenFocusReward > 0 ? eatenFocusReward : undefined;
     stateApi?.setState(state);
 }
 
@@ -336,6 +339,12 @@ export function petPanelApp(
         Number.isInteger(state.lastFocusReward) &&
         state.lastFocusReward > 0
             ? state.lastFocusReward
+            : 0;
+    eatenFocusReward =
+        typeof state?.eatenFocusReward === 'number' &&
+        Number.isInteger(state.eatenFocusReward) &&
+        state.eatenFocusReward > 0
+            ? state.eatenFocusReward
             : 0;
     if (!state) {
         console.log('No state, starting a new session.');
@@ -602,6 +611,9 @@ export function petPanelApp(
                     });
                     break;
                 }
+                if (!snacksLeft() && lastFocusReward > 0) {
+                    eatenFocusReward = lastFocusReward;
+                }
                 saveState(stateApi);
                 if (!snacksLeft() && lastFocusReward > 0) {
                     stateApi?.postMessage({
@@ -614,7 +626,32 @@ export function petPanelApp(
             case 'feed-held-treat': {
                 const rewardId = Number(message.text);
                 const known = Number.isInteger(rewardId) && rewardId > 0;
-                if (known && lastFocusReward === rewardId) {
+                if (!known) {
+                    stateApi?.postMessage({
+                        command: 'info',
+                        text: '還沒有點心',
+                    });
+                    break;
+                }
+                if (eatenFocusReward === rewardId) {
+                    stateApi?.postMessage({
+                        command: 'info',
+                        text: '還沒有點心',
+                    });
+                    stateApi?.postMessage({
+                        command: 'treat-missed',
+                        text: String(rewardId),
+                    });
+                    break;
+                }
+                const acknowledge = () => {
+                    saveState(stateApi);
+                    stateApi?.postMessage({
+                        command: 'treat-fed',
+                        text: String(rewardId),
+                    });
+                };
+                if (lastFocusReward === rewardId && snacksLeft()) {
                     let fed = false;
                     for (const pet of allPets.pets) {
                         if (pet.pet.feedTreat()) {
@@ -622,65 +659,36 @@ export function petPanelApp(
                             break;
                         }
                     }
-                    if (!fed) {
-                        stateApi?.postMessage({
-                            command: 'info',
-                            text: '還沒有點心',
-                        });
-                        stateApi?.postMessage({
-                            command: 'treat-missed',
-                            text: String(rewardId),
-                        });
+                    if (fed) {
+                        if (!snacksLeft()) {
+                            eatenFocusReward = rewardId;
+                        }
+                        acknowledge();
                         break;
                     }
-                    saveState(stateApi);
-                    if (!snacksLeft()) {
-                        stateApi?.postMessage({
-                            command: 'treat-fed',
-                            text: String(rewardId),
-                        });
-                    }
-                    break;
                 }
                 let fed = false;
                 for (const pet of allPets.pets) {
-                    if (pet.pet.feedTreat()) {
-                        fed = true;
-                        break;
+                    if (!pet.pet.giveTreat()) {
+                        continue;
                     }
-                }
-                if (!fed) {
-                    for (const pet of allPets.pets) {
-                        if (!pet.pet.giveTreat()) {
-                            continue;
-                        }
-                        fed = pet.pet.feedTreat();
-                        break;
-                    }
+                    fed = pet.pet.feedTreat();
+                    break;
                 }
                 if (!fed) {
                     stateApi?.postMessage({
                         command: 'info',
                         text: '還沒有點心',
                     });
-                    if (known) {
-                        stateApi?.postMessage({
-                            command: 'treat-missed',
-                            text: String(rewardId),
-                        });
-                    }
-                    break;
-                }
-                if (known) {
-                    lastFocusReward = rewardId;
-                }
-                saveState(stateApi);
-                if (!snacksLeft() && known) {
                     stateApi?.postMessage({
-                        command: 'treat-fed',
+                        command: 'treat-missed',
                         text: String(rewardId),
                     });
+                    break;
                 }
+                lastFocusReward = rewardId;
+                eatenFocusReward = rewardId;
+                acknowledge();
                 break;
             }
             case 'forget-reward': {

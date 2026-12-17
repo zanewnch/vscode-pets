@@ -957,6 +957,99 @@ suite('Dog reactions', () => {
         assert.strictEqual(dogPet.pendingTreats, 0);
         assert.strictEqual(dogPet.vitals.satiety, VITAL_START + TREAT_SATIETY);
     });
+
+    test('a dropped copy can still take the held snack', () => {
+        const state = new MockState();
+        panel.allPets.reset();
+        panel.petPanelApp(
+            'https://test.com',
+            Theme.none,
+            ColorThemeKind.dark,
+            PetColor.black,
+            PetSize.medium,
+            PetType.blackDog,
+            false,
+            false,
+            state,
+        );
+        window.dispatchEvent(
+            new window.MessageEvent('message', {
+                data: { command: 'focus-complete', text: '4' },
+            }),
+        );
+        window.dispatchEvent(
+            new window.MessageEvent('message', {
+                data: { command: 'forget-reward', text: '4' },
+            }),
+        );
+        const dog = panel.allPets.pets.find(
+            (pet) => pet.type === PetType.blackDog,
+        );
+        assert.ok(dog);
+        const dogPet = dog.pet;
+        assert.ok(dogPet instanceof VitalsPet);
+        assert.strictEqual(dogPet.pendingTreats, 0);
+        window.dispatchEvent(
+            new window.MessageEvent('message', {
+                data: { command: 'feed-held-treat', text: '4' },
+            }),
+        );
+        assert.strictEqual(dog.speech.textContent, LINE_FED);
+        assert.strictEqual(dogPet.pendingTreats, 0);
+        assert.strictEqual(dogPet.vitals.satiety, VITAL_START + TREAT_SATIETY);
+        assert.ok(
+            state.sent.some(
+                (message) =>
+                    message.command === 'treat-fed' && message.text === '4',
+            ),
+        );
+    });
+
+    test('a handoff is acknowledged while an older snack remains', () => {
+        const state = new MockState();
+        panel.allPets.reset();
+        panel.petPanelApp(
+            'https://test.com',
+            Theme.none,
+            ColorThemeKind.dark,
+            PetColor.black,
+            PetSize.medium,
+            PetType.blackDog,
+            false,
+            false,
+            state,
+        );
+        window.dispatchEvent(
+            new window.MessageEvent('message', {
+                data: { command: 'focus-complete', text: '3' },
+            }),
+        );
+        window.dispatchEvent(
+            new window.MessageEvent('message', {
+                data: { command: 'focus-complete', text: '4' },
+            }),
+        );
+        const dog = panel.allPets.pets.find(
+            (pet) => pet.type === PetType.blackDog,
+        );
+        assert.ok(dog);
+        const dogPet = dog.pet;
+        assert.ok(dogPet instanceof VitalsPet);
+        assert.strictEqual(dogPet.pendingTreats, 2);
+        window.dispatchEvent(
+            new window.MessageEvent('message', {
+                data: { command: 'feed-held-treat', text: '4' },
+            }),
+        );
+        assert.strictEqual(dogPet.pendingTreats, 1);
+        assert.strictEqual(dogPet.vitals.satiety, VITAL_START + TREAT_SATIETY);
+        assert.ok(
+            state.sent.some(
+                (message) =>
+                    message.command === 'treat-fed' && message.text === '4',
+            ),
+        );
+    });
 });
 
 suite('Reaction commands', () => {
