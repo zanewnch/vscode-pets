@@ -968,7 +968,7 @@ suite('Exclusive Pets (Zane & Luna) Test Suite', () => {
         assert.strictEqual(chasing.speech.textContent, '❤️');
         assert.strictEqual(
             chasing.pet.getState().currentStateEnum,
-            States.chase,
+            States.walkRight,
         );
 
         const chaser = createExclusivePet(
@@ -2281,6 +2281,105 @@ suite('Bongo input poses', () => {
         pet.chase(new BallState(10, 10, 0, 0), canvas);
         assert.strictEqual(pet.currentStateEnum, States.chase);
         assert.strictEqual(pet.getState().currentStateEnum, States.runLeft);
+    });
+
+    test('A chase saves standing, the ball, a sequence swipe, and a writing floor', () => {
+        function makePet(type: PetType, name: string, root: string) {
+            return pets.createPet(
+                type,
+                document.createElement('img'),
+                document.createElement('div'),
+                document.createElement('div'),
+                PetSize.small,
+                40,
+                0,
+                root,
+                0,
+                name,
+            );
+        }
+        const canvas = document.createElement('canvas');
+        canvas.height = 400;
+        const ball = new BallState(800, 10, 0, 0);
+
+        const standing = makePet(
+            PetType.skeleton,
+            'Bones',
+            path.join(extensionRoot, 'media', 'skeleton', 'white'),
+        );
+        standing.recoverState({ currentStateEnum: States.standRight });
+        standing.chase(ball, canvas);
+        assert.strictEqual(
+            standing.getState().currentStateEnum,
+            States.standRight,
+        );
+
+        const holding = makePet(
+            PetType.blackDog,
+            'Zane',
+            path.join(extensionRoot, 'media', 'black-dog', 'black'),
+        );
+        holding.recoverState({ currentStateEnum: States.idleWithBall });
+        holding.chase(ball, canvas);
+        assert.strictEqual(
+            holding.getState().currentStateEnum,
+            States.idleWithBall,
+        );
+
+        const chicken = makePet(
+            PetType.chicken,
+            'Nugget',
+            path.join(extensionRoot, 'media', 'chicken', 'white'),
+        );
+        chicken.recoverState({ currentStateEnum: States.swipe });
+        chicken.chase(ball, canvas);
+        assert.strictEqual(chicken.getState().currentStateEnum, States.swipe);
+
+        const writer = makePet(
+            PetType.blackDog,
+            'Kuro',
+            path.join(extensionRoot, 'media', 'black-dog', 'black'),
+        );
+        assert.ok(writer instanceof BlackDog);
+        setPointerClientX(400);
+        try {
+            writer.recoverState({ currentStateEnum: States.sitIdle });
+            writer.nextFrame();
+            assert.strictEqual(writer.currentStateEnum, States.chaseCursor);
+            assert.strictEqual(writer.noticeEditorWriting(), true);
+            writer.chase(ball, canvas);
+            assert.strictEqual(writer.currentStateEnum, States.chase);
+            assert.strictEqual(writer.holdState, undefined);
+            assert.strictEqual(
+                writer.getState().currentStateEnum,
+                States.sitIdle,
+            );
+        } finally {
+            setPointerClientX(undefined);
+        }
+
+        const hovered = makePet(
+            PetType.blackDog,
+            'Luna',
+            path.join(extensionRoot, 'media', 'black-dog', 'black'),
+        );
+        assert.ok(hovered instanceof BlackDog);
+        hovered.recoverState({ currentStateEnum: States.walkLeft });
+        hovered.chase(ball, canvas);
+        hovered.swipe();
+        assert.strictEqual(hovered.currentStateEnum, States.swipe);
+        assert.strictEqual(
+            hovered.getState().currentStateEnum,
+            States.walkLeft,
+        );
+        for (let frame = 0; frame < 20; frame++) {
+            hovered.nextFrame();
+        }
+        assert.strictEqual(hovered.currentStateEnum, States.chase);
+        assert.strictEqual(
+            hovered.getState().currentStateEnum,
+            States.walkLeft,
+        );
     });
 
     test('Panel keydown uses the existing GIF and editor ids round-trip', () => {

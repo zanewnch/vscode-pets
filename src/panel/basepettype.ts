@@ -9,6 +9,7 @@ import {
     PetInstanceState,
     isStateAboveGround,
     isFloorWanderState,
+    isPersistablePetState,
     BallState,
     BongoState,
     ChaseState,
@@ -195,19 +196,18 @@ export abstract class BasePetType implements IPetType {
     }
 
     getState(): PetInstanceState {
-        // A wave, bongo pose, ball chase, or friend chase keeps the floor
-        // action it interrupted in holdStateEnum. Cursor chase keeps that
-        // action in wanderStateEnum until a ball or friend chase pins it.
-        // Ball chase is not restored by resolveState, so the save uses the
-        // pinned floor action instead of the chase itself.
-        const wandered =
-            this.currentStateEnum === States.chaseCursor ||
-            this.currentStateEnum === States.bongo
-                ? this.wanderStateEnum
-                : undefined;
+        // Hold is the action a wave or bongo pose will resume. A chase also
+        // keeps the action it interrupted in wanderState, because a hover
+        // swipe replaces hold with the chase itself. Chase, cursor chase,
+        // bongo, and the writing pause are not rebuilt by resolveState.
+        const hold = this.persistableEnum(this.holdStateEnum);
+        const wandered = this.readsPinnedFloor()
+            ? this.persistableEnum(this.wanderStateEnum)
+            : undefined;
+        const current = this.persistableEnum(this.currentStateEnum);
         return {
             currentStateEnum:
-                this.holdStateEnum ?? wandered ?? this.currentStateEnum,
+                hold ?? wandered ?? current ?? this.sequence.startingState,
         };
     }
 
@@ -450,8 +450,8 @@ export abstract class BasePetType implements IPetType {
     }
 
     chase(ballState: BallState, canvas: HTMLCanvasElement) {
-        this.abandonWritingNotice();
         this.pinFloorForChase();
+        this.abandonWritingNotice();
         this.currentStateEnum = States.chase;
         this.currentState = new ChaseState(this, ballState, canvas);
     }
@@ -532,8 +532,8 @@ export abstract class BasePetType implements IPetType {
                 this.friend?.isPlaying &&
                 !isStateAboveGround(this.currentStateEnum)
             ) {
-                this.abandonWritingNotice();
                 this.pinFloorForChase();
+                this.abandonWritingNotice();
                 this.currentState = resolveState(States.chaseFriend, this);
                 this.currentStateEnum = States.chaseFriend;
                 return;
@@ -688,28 +688,45 @@ export abstract class BasePetType implements IPetType {
         this.currentState = resolveState(this.currentStateEnum, this);
     }
 
-    /// Remember the floor action this chase interrupted, and drop a floor
-    /// action saved by an earlier cursor chase. A later chase must not
-    /// reload that older action.
+    private persistableEnum(state: States | undefined): States | undefined {
+        if (state !== undefined && isPersistablePetState(state)) {
+            return state;
+        }
+        return undefined;
+    }
+
+    private readsPinnedFloor(): boolean {
+        return (
+            this.currentStateEnum === States.chase ||
+            this.currentStateEnum === States.chaseFriend ||
+            this.currentStateEnum === States.chaseCursor ||
+            this.currentStateEnum === States.bongo ||
+            this.currentStateEnum === States.swipe ||
+            this.currentStateEnum === States.writingNotice
+        );
+    }
+
+    /// Remember the action this chase interrupted. Standing, holding the
+    /// ball, and a sequence swipe count, not only the sit/lie/walk/run loop.
+    /// The copy lives in wanderState so a later hover swipe can replace hold
+    /// without erasing it. A newer floor action wins over an older cursor chase.
     private pinFloorForChase(): void {
-        const heldFloor =
-            this.holdState !== undefined &&
-            this.holdStateEnum !== undefined &&
-            isFloorWanderState(this.holdStateEnum);
-        if (!heldFloor) {
-            const cursorFloor =
-                (this.currentStateEnum === States.chaseCursor ||
-                    this.currentStateEnum === States.bongo) &&
-                this.wanderState !== undefined &&
-                this.wanderStateEnum !== undefined &&
-                isFloorWanderState(this.wanderStateEnum);
-            if (cursorFloor) {
-                this.holdState = this.wanderState;
-                this.holdStateEnum = this.wanderStateEnum;
-            } else if (isFloorWanderState(this.currentStateEnum)) {
-                this.holdState = this.currentState;
-                this.holdStateEnum = this.currentStateEnum;
-            }
+        const held = this.persistableEnum(this.holdStateEnum);
+        const current = this.persistableEnum(this.currentStateEnum);
+        const wandered = this.persistableEnum(this.wanderStateEnum);
+        if (held && this.holdState) {
+            this.wanderState = this.holdState;
+            this.wanderStateEnum = held;
+            return;
+        }
+        if (current) {
+            this.wanderState = this.currentState;
+            this.wanderStateEnum = current;
+            return;
+        }
+        if (wandered && this.wanderState) {
+            this.wanderStateEnum = wandered;
+            return;
         }
         this.wanderState = undefined;
         this.wanderStateEnum = undefined;

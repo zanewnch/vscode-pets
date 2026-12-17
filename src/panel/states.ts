@@ -150,6 +150,19 @@ export function isStateAboveGround(state: States): boolean {
     );
 }
 
+/// A reload can rebuild this state. Ball chase, friend chase, cursor chase,
+/// a bongo pose, and the writing pause are entered from outside and are not
+/// saved as themselves.
+export function isPersistablePetState(state: States): boolean {
+    return (
+        state !== States.chase &&
+        state !== States.chaseFriend &&
+        state !== States.chaseCursor &&
+        state !== States.bongo &&
+        state !== States.writingNotice
+    );
+}
+
 /// Floor wandering is the random sit, lie, walk, and run loop.
 /// Ball chase, friend chase, holding the ball, and scripted sequences are not.
 export function isFloorWanderState(state: States): boolean {
