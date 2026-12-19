@@ -38,11 +38,19 @@ export class Cat extends BasePetType {
             },
             {
                 state: States.walkRight,
-                possibleNextStates: [States.walkLeft, States.runLeft],
+                possibleNextStates: [
+                    States.walkLeft,
+                    States.runLeft,
+                    States.climbWallRight,
+                ],
             },
             {
                 state: States.runRight,
-                possibleNextStates: [States.walkLeft, States.runLeft],
+                possibleNextStates: [
+                    States.walkLeft,
+                    States.runLeft,
+                    States.climbWallRight,
+                ],
             },
             {
                 state: States.walkLeft,
@@ -68,11 +76,37 @@ export class Cat extends BasePetType {
             },
             {
                 state: States.wallHangLeft,
-                possibleNextStates: [States.jumpDownLeft],
+                possibleNextStates: [States.jumpDownLeft, States.climbWallLeft],
+            },
+            {
+                state: States.climbWallRight,
+                possibleNextStates: [States.wallHangRight],
+            },
+            {
+                state: States.wallHangRight,
+                possibleNextStates: [
+                    States.jumpDownRight,
+                    States.climbWallRight,
+                ],
             },
             {
                 state: States.jumpDownLeft,
                 possibleNextStates: [States.land],
+            },
+            {
+                state: States.jumpDownRight,
+                possibleNextStates: [States.land],
+            },
+            {
+                state: States.ceilingCrawlLeft,
+                possibleNextStates: [States.jumpDownLeft, States.wallHangLeft],
+            },
+            {
+                state: States.ceilingCrawlRight,
+                possibleNextStates: [
+                    States.jumpDownRight,
+                    States.wallHangRight,
+                ],
             },
             {
                 state: States.land,
