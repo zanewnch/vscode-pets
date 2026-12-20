@@ -45,6 +45,7 @@
         "onCommand:vscode-pets.export-pet-list",
         "onCommand:vscode-pets.import-pet-list",
         "onCommand:vscode-pets.change-theme",
+        "onCommand:vscode-pets.desk-event",
         "onWebviewPanel:petCoding",
         "onView:explorer",
         "onView:petsView",
@@ -65,6 +66,12 @@
             ]
         },
         "menus": {
+            "commandPalette": [
+                {
+                    "command": "vscode-pets.desk-event",
+                    "when": "false"
+                }
+            ],
             "view/title": [
                 {
                     "command": "vscode-pets.spawn-pet",
@@ -156,21 +163,6 @@
                 "category": "Pet Coding"
             },
             {
-                "command": "vscode-pets.start-focus",
-                "title": "%vscode-pets.start-focus.title%",
-                "category": "Pet Coding"
-            },
-            {
-                "command": "vscode-pets.cancel-focus",
-                "title": "%vscode-pets.cancel-focus.title%",
-                "category": "Pet Coding"
-            },
-            {
-                "command": "vscode-pets.feed-snack",
-                "title": "%vscode-pets.feed-snack.title%",
-                "category": "Pet Coding"
-            },
-            {
                 "command": "vscode-pets.set-dog-vital",
                 "title": "%vscode-pets.set-dog-vital.title%",
                 "category": "Pet Coding"
@@ -181,6 +173,31 @@
                 "category": "Pet Coding"
             },
             {
+                "command": "vscode-pets.desk-event",
+                "title": "Desk event",
+                "category": "Pet Coding"
+            },
+            {
+                "command": "vscode-pets.feed",
+                "title": "%vscode-pets.feed.title%",
+                "category": "Pet Coding"
+            },
+            {
+                "command": "vscode-pets.work",
+                "title": "%vscode-pets.work.title%",
+                "category": "Pet Coding"
+            },
+            {
+                "command": "vscode-pets.climb",
+                "title": "%vscode-pets.climb.title%",
+                "category": "Pet Coding"
+            },
+            {
+                "command": "vscode-pets.load-content",
+                "title": "%vscode-pets.load-content.title%",
+                "category": "Pet Coding"
+            },
+            {
                 "command": "vscode-pets.change-theme",
                 "title": "%vscode-pets.change-theme.title%",
                 "category": "Pet Coding",
@@ -188,6 +205,26 @@
                     "dark": "media/icon/dark-paintcan.svg",
                     "light": "media/icon/light-paintcan.svg"
                 }
+            },
+            {
+                "command": "vscode-pets.start-focus",
+                "title": "%vscode-pets.start-focus.title%",
+                "category": "Pet Coding"
+            },
+            {
+                "command": "vscode-pets.cancel-focus",
+                "title": "%vscode-pets.cancel-focus.title%",
+                "category": "Pet Coding"
+            },
+            {
+                "command": "vscode-pets.feed-treat",
+                "title": "%vscode-pets.feed-treat.title%",
+                "category": "Pet Coding"
+            },
+            {
+                "command": "vscode-pets.set-reminder",
+                "title": "%vscode-pets.set-reminder.title%",
+                "category": "Pet Coding"
             }
         ],
         "configuration": [
@@ -440,6 +477,26 @@
                         "type": "string",
                         "default": "",
                         "description": "%vscode-pets.soundFocus.description%"
+                    },
+                    "vscode-pets.bongoGamepad": {
+                        "type": "string",
+                        "enum": [
+                            "on",
+                            "off",
+                            "unavailable"
+                        ],
+                        "default": "on",
+                        "description": "%vscode-pets.bongoGamepad.description%",
+                        "enumItemLabels": [
+                            "%vscode-pets.bongoGamepad.on%",
+                            "%vscode-pets.bongoGamepad.off%",
+                            "%vscode-pets.bongoGamepad.unavailable%"
+                        ]
+                    },
+                    "vscode-pets.contentFolder": {
+                        "type": "string",
+                        "default": "",
+                        "description": "%vscode-pets.contentFolder.description%"
                     }
                 }
             }

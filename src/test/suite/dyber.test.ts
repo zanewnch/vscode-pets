@@ -30,7 +30,6 @@ import {
     applySoundSettings,
     cancelFocus,
     hasPendingSnack,
-    isFocusRunning,
     resetDyberSession,
     setFollowQueue,
     soundFor,
@@ -374,7 +373,7 @@ suite('DyberPet slice', () => {
         assert.ok(friend.el.src.endsWith('_idle_8fps.gif'));
     });
 
-    test('reloading the panel keeps the focus timer and the snack', () => {
+    test('reloading the panel keeps the unified focus pose and pending treat', () => {
         const saved: { state?: PetPanelState } = {};
         const api = {
             getState: () => saved.state,
@@ -397,11 +396,21 @@ suite('DyberPet slice', () => {
         );
         window.dispatchEvent(
             new window.MessageEvent('message', {
-                data: { command: 'start-focus', durationMs: 5_000 },
+                data: { command: 'focus-start' },
             }),
         );
-        const endsAt = saved.state?.focusEndsAt ?? 0;
-        assert.ok(endsAt > Date.now());
+        assert.strictEqual(saved.state?.focusPose, true);
+        window.dispatchEvent(
+            new window.MessageEvent('message', {
+                data: { command: 'focus-complete', text: '1' },
+            }),
+        );
+        assert.strictEqual(saved.state?.focusPose, false);
+        assert.strictEqual(saved.state?.lastFocusReward, 1);
+        assert.strictEqual(
+            saved.state?.petStates?.[0]?.petState?.pendingTreats,
+            1,
+        );
         panel.allPets.reset();
         resetDyberSession();
         panel.petPanelApp(
@@ -415,26 +424,11 @@ suite('DyberPet slice', () => {
             true,
             api,
         );
-        assert.strictEqual(isFocusRunning(), true);
-        assert.strictEqual(panel.stepPets(endsAt - 1), false);
-        assert.strictEqual(panel.stepPets(endsAt), true);
-        assert.strictEqual(hasPendingSnack(), true);
-        panel.saveState(api);
-        panel.allPets.reset();
-        resetDyberSession();
-        panel.petPanelApp(
-            'https://test.com',
-            Theme.none,
-            ColorThemeKind.dark,
-            PetColor.black,
-            PetSize.small,
-            PetType.blackDog,
-            false,
-            true,
-            api,
+        assert.strictEqual(saved.state?.lastFocusReward, 1);
+        assert.strictEqual(
+            saved.state?.petStates?.[0]?.petState?.pendingTreats,
+            1,
         );
-        assert.strictEqual(isFocusRunning(), false);
-        assert.strictEqual(hasPendingSnack(), true);
     });
 
     test('sound stays off until the user turns it on and names a file', () => {

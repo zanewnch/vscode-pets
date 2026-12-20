@@ -9,12 +9,17 @@
     "vscode-pets.delete-pet.title": "Delete pet",
     "vscode-pets.remove-all-pets.title": "Remove all pets",
     "vscode-pets.roll-call.title": "Roll call",
-    "vscode-pets.start-focus.title": "Start focus",
-    "vscode-pets.cancel-focus.title": "Cancel focus",
-    "vscode-pets.feed-snack.title": "Feed snack",
     "vscode-pets.set-dog-vital.title": "Set 飽食 or 好感",
     "vscode-pets.toggle-follow-queue.title": "Toggle pet line",
+    "vscode-pets.feed.title": "Feed",
+    "vscode-pets.work.title": "Go to work",
+    "vscode-pets.climb.title": "Climb onto the ledge",
+    "vscode-pets.load-content.title": "Load content folder",
     "vscode-pets.change-theme.title": "Change theme",
+    "vscode-pets.start-focus.title": "Start focus timer",
+    "vscode-pets.cancel-focus.title": "Cancel focus timer",
+    "vscode-pets.feed-treat.title": "Feed treat",
+    "vscode-pets.set-reminder.title": "Set a reminder",
 
     "vscode-pets.petColor.description": "Color of the pet",
     "vscode-pets.petType.description": "Type of the pet",
@@ -28,6 +33,7 @@
     "vscode-pets.soundVolume.description": "Sound volume from 0 to 100",
     "vscode-pets.soundFeed.description": "Path to a short sound file played when a snack is fed",
     "vscode-pets.soundFocus.description": "Path to a short sound file played when focus finishes",
+    "vscode-pets.contentFolder.description": "Folder of speech lines, item names, and a text behavior file. Code in that folder is not run.",
 
     "vscode-pets.petColor.black" : "Black",
     "vscode-pets.petColor.lightbrown" : "Light Brown",
@@ -114,5 +120,10 @@
     "vscode-pets.theme.winter" : "Winter",
     "vscode-pets.theme.autumn" : "Autumn",
     "vscode-pets.theme.library": "Library",
-    "vscode-pets.theme.barn": "Barn"
+    "vscode-pets.theme.barn": "Barn",
+
+    "vscode-pets.bongoGamepad.description": "Gamepad poses in the pets panel. If the panel cannot receive a gamepad, this shows as unavailable. Keyboard and mouse poses still work.",
+    "vscode-pets.bongoGamepad.on": "On",
+    "vscode-pets.bongoGamepad.off": "Off",
+    "vscode-pets.bongoGamepad.unavailable": "Unavailable"
 }

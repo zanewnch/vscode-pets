@@ -16,7 +16,34 @@ import {
 } from '../common/types';
 import { randomName } from '../common/names';
 import * as localize from '../common/localize';
+import {
+    actionForEditorChange,
+    editorSchemeIsUserTyping,
+    normalizeBongoGamepadMode,
+    BongoGamepadMode,
+} from '../common/bongo';
+import {
+    DESK_PHRASE,
+    DeskQuietClock,
+    normalizeDeskSignal,
+    SLEEP_AFTER_QUIET_MS,
+} from '../common/desk';
 import { availableColors, normalizeColor } from '../panel/pets';
+import {
+    FocusSurface,
+    localReactionMessage,
+    reminderMessage,
+} from '../common/reactions';
+import { registerLocalReactions } from './local-events';
+import {
+    ContentItem,
+    ContentSlot,
+    emptyContent,
+    isContentFileName,
+    menuTreats,
+    parseContentFiles,
+    WORK_CHOICES,
+} from '../panel/care';
 
 const EXTRA_PETS_KEY = 'vscode-pets.extra-pets';
 const EXTRA_PETS_KEY_TYPES = EXTRA_PETS_KEY + '.types';
@@ -84,6 +111,8 @@ class PetQuickPickItem implements vscode.QuickPickItem {
 }
 
 let webviewViewProvider: PetWebviewViewProvider;
+let extensionContext: vscode.ExtensionContext | undefined;
+const BONGO_GAMEPAD_FORCED_KEY = 'vscode-pets.bongoGamepad.forcedUnavailable';
 
 function getConfiguredSize(): PetSize {
     var size = vscode.workspace
@@ -138,6 +167,101 @@ function updatePanelThrowWithMouse(): void {
     const panel = getPetPanel();
     if (panel !== undefined) {
         panel.setThrowWithMouse(getThrowWithMouseConfiguration());
+    }
+}
+
+function getBongoGamepadMode(): BongoGamepadMode {
+    return normalizeBongoGamepadMode(
+        vscode.workspace
+            .getConfiguration('vscode-pets')
+            .get<string>('bongoGamepad', 'on'),
+    );
+}
+
+function bongoGamepadTarget(): vscode.ConfigurationTarget {
+    const inspected = vscode.workspace
+        .getConfiguration('vscode-pets')
+        .inspect<string>('bongoGamepad');
+    if (inspected?.workspaceFolderValue !== undefined) {
+        return vscode.ConfigurationTarget.WorkspaceFolder;
+    }
+    if (inspected?.workspaceValue !== undefined) {
+        return vscode.ConfigurationTarget.Workspace;
+    }
+    return vscode.ConfigurationTarget.Global;
+}
+
+function postBongoToPanel(actionId: string): void {
+    getPetPanel()?.showBongo(actionId);
+}
+
+function postBongoGamepadMode(): void {
+    getPetPanel()?.setBongoGamepadMode(getBongoGamepadMode());
+}
+
+async function applyGamepadReport(text: string): Promise<void> {
+    const available = text === 'available';
+    const mode = getBongoGamepadMode();
+    const forced =
+        extensionContext?.globalState.get<boolean>(
+            BONGO_GAMEPAD_FORCED_KEY,
+            false,
+        ) ?? false;
+    if (!available && mode === 'on') {
+        await extensionContext?.globalState.update(
+            BONGO_GAMEPAD_FORCED_KEY,
+            true,
+        );
+        await vscode.workspace
+            .getConfiguration('vscode-pets')
+            .update('bongoGamepad', 'unavailable', bongoGamepadTarget());
+        return;
+    }
+    if (available && mode === 'unavailable' && forced) {
+        await extensionContext?.globalState.update(
+            BONGO_GAMEPAD_FORCED_KEY,
+            false,
+        );
+        await vscode.workspace
+            .getConfiguration('vscode-pets')
+            .update('bongoGamepad', 'on', bongoGamepadTarget());
+        return;
+    }
+    postBongoGamepadMode();
+}
+
+function forwardEditorTyping(event: vscode.TextDocumentChangeEvent): void {
+    try {
+        if (
+            event.reason === vscode.TextDocumentChangeReason.Undo ||
+            event.reason === vscode.TextDocumentChangeReason.Redo
+        ) {
+            return;
+        }
+        if (!editorSchemeIsUserTyping(event.document.uri.scheme)) {
+            return;
+        }
+        const uri = event.document.uri.toString();
+        const visible = vscode.window.visibleTextEditors.some(
+            (editor) => editor.document.uri.toString() === uri,
+        );
+        if (!visible) {
+            return;
+        }
+        const change = event.contentChanges.at(-1);
+        if (!change) {
+            return;
+        }
+        const action = actionForEditorChange({
+            text: change.text,
+            rangeLength: change.rangeLength,
+        });
+        if (!action) {
+            return;
+        }
+        postBongoToPanel(action.id);
+    } catch {
+        // Keep other document listeners running if one change event is unusable.
     }
 }
 
@@ -415,6 +539,7 @@ function postToPets(message: Record<string, unknown>): boolean {
 
 export function activate(context: vscode.ExtensionContext) {
     extensionUri = context.extensionUri;
+    extensionContext = context;
     context.subscriptions.push(
         vscode.commands.registerCommand('vscode-pets.start', async () => {
             if (
@@ -464,17 +589,65 @@ export function activate(context: vscode.ExtensionContext) {
         vscode.window.onDidChangeTextEditorSelection(updateStatusBar),
     );
     context.subscriptions.push(
+        vscode.workspace.onDidChangeTextDocument(forwardEditorTyping),
+    );
+    context.subscriptions.push(
         vscode.window.onDidChangeActiveTextEditor(
             updateExtensionPositionContext,
         ),
     );
+    const deskClock = new DeskQuietClock();
+    let deskSleepTimer: ReturnType<typeof setTimeout> | undefined;
+    const postDeskSignal = (signal: string, text?: string) => {
+        try {
+            getPetPanel()?.deskSignal(signal, text);
+        } catch {
+            return;
+        }
+    };
+    context.subscriptions.push({
+        dispose: () => {
+            if (deskSleepTimer) {
+                clearTimeout(deskSleepTimer);
+            }
+        },
+    });
     context.subscriptions.push(
         vscode.workspace.onDidChangeTextDocument((event) => {
             const message = messageForEditorTextChange(event);
-            if (message) {
-                postEditorTextChanged(message);
+            if (!message) {
+                return;
             }
+            const cleared = deskClock.noteEdit(Date.now());
+            if (cleared) {
+                postDeskSignal(cleared);
+            }
+            postEditorTextChanged(message);
+            if (deskSleepTimer) {
+                clearTimeout(deskSleepTimer);
+            }
+            deskSleepTimer = setTimeout(() => {
+                const signal = deskClock.poll(Date.now());
+                if (signal) {
+                    postDeskSignal(signal);
+                }
+            }, SLEEP_AFTER_QUIET_MS);
         }),
+    );
+    context.subscriptions.push(
+        vscode.commands.registerCommand(
+            'vscode-pets.desk-event',
+            (signal?: unknown, text?: unknown) => {
+                const normalized = normalizeDeskSignal(signal);
+                if (!normalized) {
+                    return;
+                }
+                postDeskSignal(
+                    normalized,
+                    typeof text === 'string' ? text : undefined,
+                );
+            },
+        ),
     );
     updateStatusBar();
 
@@ -499,6 +672,104 @@ export function activate(context: vscode.ExtensionContext) {
             webviewViewProvider,
         ),
     );
+
+    const surfaceLive = (surface: FocusSurface): boolean => {
+        if (surface === 'explorer') {
+            return webviewViewProvider?.isLive() === true;
+        }
+        return PetPanel.currentPanel?.isLive() === true;
+    };
+    const reachableSurfaces = (): FocusSurface[] => {
+        const preferExplorer =
+            getConfigurationPosition() === ExtPosition.explorer;
+        const ordered: FocusSurface[] = preferExplorer
+            ? ['explorer', 'panel']
+            : ['panel', 'explorer'];
+        return ordered.filter((surface) => surfaceLive(surface));
+    };
+    const webviewFor = (surface: FocusSurface): vscode.Webview | undefined => {
+        try {
+            if (!surfaceLive(surface)) {
+                return undefined;
+            }
+            if (surface === 'explorer') {
+                return webviewViewProvider.getWebview();
+            }
+            return PetPanel.currentPanel?.getWebview();
+        } catch {
+            return undefined;
+        }
+    };
+
+    const reactions = registerLocalReactions(
+        context,
+        (message) => {
+            const surface = message.target ?? reachableSurfaces()[0];
+            if (surface === undefined) {
+                return false;
+            }
+            const webview = webviewFor(surface);
+            if (!webview) {
+                return false;
+            }
+            if (message.command === 'local-reaction') {
+                const safe = localReactionMessage(message.reaction);
+                if (!safe) {
+                    return false;
+                }
+                void webview.postMessage(safe);
+                return true;
+            }
+            if (message.command === 'reminder') {
+                const safe = reminderMessage(message.text);
+                if (!safe) {
+                    return false;
+                }
+                void webview.postMessage(safe);
+                return true;
+            }
+            if (message.command === 'focus-complete') {
+                const rewardId = Number(message.text);
+                void webview.postMessage(
+                    Number.isInteger(rewardId) && rewardId > 0
+                        ? {
+                              command: 'focus-complete',
+                              text: String(rewardId),
+                          }
+                        : { command: 'focus-complete' },
+                );
+                return true;
+            }
+            if (
+                message.command === 'forget-reward' ||
+                message.command === 'feed-held-treat'
+            ) {
+                const rewardId = Number(message.text);
+                if (!Number.isInteger(rewardId) || rewardId <= 0) {
+                    return false;
+                }
+                void webview.postMessage({
+                    command: message.command,
+                    text: String(rewardId),
+                });
+                return true;
+            }
+            if (
+                message.command === 'focus-start' ||
+                message.command === 'focus-cancel' ||
+                message.command === 'feed-treat'
+            ) {
+                void webview.postMessage({ command: message.command });
+                return true;
+            }
+            return false;
+        },
+        reachableSurfaces,
+    );
+    onPanelReady = reactions.onPanelReady;
+    onFocusRewarded = reactions.onFocusRewarded;
+    onTreatFed = reactions.onTreatFed;
+    onTreatMissed = reactions.onTreatMissed;
 
     context.subscriptions.push(
         vscode.commands.registerCommand('vscode-pets.throw-ball', () => {
@@ -531,65 +802,6 @@ export function activate(context: vscode.ExtensionContext) {
                 panel.rollCall();
             } else {
                 await createPetPlayground(context);
-            }
-        }),
-    );
-
-    context.subscriptions.push(
-        vscode.commands.registerCommand('vscode-pets.start-focus', async () => {
-            const picked = await vscode.window.showQuickPick(
-                [
-                    { label: vscode.l10n.t('1 minute'), durationMs: 60_000 },
-                    {
-                        label: vscode.l10n.t('5 minutes'),
-                        durationMs: 5 * 60_000,
-                    },
-                    {
-                        label: vscode.l10n.t('25 minutes'),
-                        durationMs: 25 * 60_000,
-                    },
-                ],
-                {
-                    placeHolder: vscode.l10n.t(
-                        'How long should the dogs focus?',
-                    ),
-                },
-            );
-            if (!picked) {
-                return;
-            }
-            if (
-                !postToPets({
-                    command: 'start-focus',
-                    durationMs: picked.durationMs,
-                })
-            ) {
-                await vscode.window.showInformationMessage(
-                    vscode.l10n.t('Open the pets panel first.'),
-                );
-            }
-        }),
-    );
-
-    context.subscriptions.push(
-        vscode.commands.registerCommand(
-            'vscode-pets.cancel-focus',
-            async () => {
-                if (!postToPets({ command: 'cancel-focus' })) {
-                    await vscode.window.showInformationMessage(
-                        vscode.l10n.t('Open the pets panel first.'),
-                    );
-                }
-            },
-        ),
-    );
-
-    context.subscriptions.push(
-        vscode.commands.registerCommand('vscode-pets.feed-snack', async () => {
-            if (!postToPets({ command: 'feed-snack' })) {
-                await vscode.window.showInformationMessage(
-                    vscode.l10n.t('Open the pets panel first.'),
-                );
             }
         }),
     );
@@ -1056,6 +1268,99 @@ export function activate(context: vscode.ExtensionContext) {
                 ) {
                     void pushDyberConfig();
                 }
+
+                if (e.affectsConfiguration('vscode-pets.bongoGamepad')) {
+                    if (getBongoGamepadMode() !== 'unavailable') {
+                        void extensionContext?.globalState.update(
+                            BONGO_GAMEPAD_FORCED_KEY,
+                            false,
+                        );
+                    }
+                    postBongoGamepadMode();
+                }
+
+                if (e.affectsConfiguration('vscode-pets.contentFolder')) {
+                    void publishContentSlot(false);
+                }
+            },
+        ),
+    );
+
+    context.subscriptions.push(
+        vscode.commands.registerCommand('vscode-pets.feed', async () => {
+            const dog = await pickCareDog();
+            if (!dog) {
+                return;
+            }
+            const picked = await vscode.window.showQuickPick(
+                menuTreats(loadedContent).map((treat) => {
+                    return {
+                        label: `${treat.emoji} ${treat.name}`,
+                        id: treat.id,
+                    };
+                }),
+                { placeHolder: '選點心或水' },
+            );
+            if (!picked) {
+                return;
+            }
+            const panel = getPetPanel();
+            panel?.sendContent(loadedContent.phrases, loadedContent.items);
+            panel?.feedPet(dog.name, dog.type, dog.color, picked.id);
+        }),
+    );
+
+    context.subscriptions.push(
+        vscode.commands.registerCommand('vscode-pets.work', async () => {
+            const dog = await pickCareDog();
+            if (!dog) {
+                return;
+            }
+            const picked = await vscode.window.showQuickPick(
+                WORK_CHOICES.map((choice) => {
+                    return { label: choice.label, ms: choice.ms };
+                }),
+                { placeHolder: '去工作' },
+            );
+            if (!picked) {
+                return;
+            }
+            getPetPanel()?.startWork(dog.name, dog.type, dog.color, picked.ms);
+        }),
+    );
+
+    context.subscriptions.push(
+        vscode.commands.registerCommand('vscode-pets.climb', async () => {
+            const dog = await pickCareDog();
+            if (!dog) {
+                return;
+            }
+            getPetPanel()?.climbPet(dog.name, dog.type, dog.color);
+        }),
+    );
+
+    context.subscriptions.push(
+        vscode.commands.registerCommand(
+            'vscode-pets.load-content',
+            async () => {
+                const picked = await vscode.window.showOpenDialog({
+                    canSelectFiles: false,
+                    canSelectFolders: true,
+                    canSelectMany: false,
+                    openLabel: '載入內容槽',
+                });
+                const folder = picked?.[0];
+                if (!folder) {
+                    return;
+                }
+                await vscode.workspace
+                    .getConfiguration('vscode-pets')
+                    .update(
+                        'contentFolder',
+                        folder.fsPath,
+                        vscode.ConfigurationTarget.Global,
+                    );
+                await publishContentSlot(true);
             },
         ),
     );
@@ -1108,6 +1413,15 @@ function getWebviewOptions(
 
 interface IPetPanel {
     throwBall(): void;
+    feedPet(name: string, type: string, color: string, treatId: string): void;
+    startWork(
+        name: string,
+        type: string,
+        color: string,
+        durationMs: number,
+    ): void;
+    climbPet(name: string, type: string, color: string): void;
+    sendContent(phrases: string[], items: ContentItem[]): void;
     resetPets(): void;
     spawnPet(spec: PetSpecification): void;
     deletePet(petName: string, petType: string, petColor: string): void;
@@ -1123,7 +1437,10 @@ interface IPetPanel {
     setThrowWithMouse(newThrowWithMouse: boolean): void;
     updateDisableEffects(disableEffects: boolean): void;
     tick(): void;
+    showBongo(actionId: string): void;
+    setBongoGamepadMode(mode: string): void;
     dispose(): void;
+    deskSignal(signal: string, text?: string): void;
 }
 
 class PetWebviewContainer implements IPetPanel {
@@ -1228,6 +1545,60 @@ class PetWebviewContainer implements IPetPanel {
         });
     }
 
+    public deskSignal(signal: string, text?: string): void {
+        try {
+            void this.getWebview().postMessage({
+                command: 'desk-signal',
+                signal,
+                text,
+            });
+        } catch {
+            return;
+        }
+    }
+
+    public feedPet(name: string, type: string, color: string, treatId: string) {
+        void this.getWebview().postMessage({
+            command: 'feed',
+            name,
+            type,
+            color,
+            treatId,
+        });
+    }
+
+    public startWork(
+        name: string,
+        type: string,
+        color: string,
+        durationMs: number,
+    ) {
+        void this.getWebview().postMessage({
+            command: 'work',
+            name,
+            type,
+            color,
+            durationMs,
+        });
+    }
+
+    public climbPet(name: string, type: string, color: string) {
+        void this.getWebview().postMessage({
+            command: 'climb',
+            name,
+            type,
+            color,
+        });
+    }
+
+    public sendContent(phrases: string[], items: ContentItem[]) {
+        void this.getWebview().postMessage({
+            command: 'content-slot',
+            phrases,
+            items,
+        });
+    }
+
     public resetPets(): void {
         void this.getWebview().postMessage({
             command: 'reset-pet',
@@ -1262,6 +1633,25 @@ class PetWebviewContainer implements IPetPanel {
             type: petType,
             color: petColor,
         });
+    }
+
+    public showBongo(actionId: string): void {
+        this.postToWebview({ command: 'bongo-input', text: actionId });
+    }
+
+    public setBongoGamepadMode(mode: string): void {
+        this.postToWebview({
+            command: 'bongo-gamepad-mode',
+            text: normalizeBongoGamepadMode(mode),
+        });
+    }
+
+    private postToWebview(message: { command: string; text: string }): void {
+        try {
+            void this.getWebview().postMessage(message);
+        } catch {
+            // The pets view is not open yet.
+        }
     }
 
     protected getWebview(): vscode.Webview {
@@ -1354,7 +1744,7 @@ class PetWebviewContainer implements IPetPanel {
 				<div id="foreground"></div>
                 <div id="background"></div>
 				<script nonce="${nonce}" src="${scriptUri}"></script>
-				<script nonce="${nonce}">petApp.petPanelApp("${basePetUri}", "${this.theme()}", ${this.themeKind()}, "${this.petColor()}", "${this.petSize()}", "${this.petType()}", ${this.throwBallWithMouse()}, ${this.disableEffects()});</script>
+				<script nonce="${nonce}">petApp.petPanelApp("${basePetUri}", "${this.theme()}", ${this.themeKind()}, "${this.petColor()}", "${this.petSize()}", "${this.petType()}", ${this.throwBallWithMouse()}, ${this.disableEffects()}, undefined, "${getBongoGamepadMode()}");</script>
 			</body>
 			</html>`;
     }
@@ -1379,16 +1769,211 @@ class PetWebviewContainer implements IPetPanel {
     }
 }
 
-function handleWebviewMessage(message: WebviewMessage) {
+let onPanelReady: (
+    stillFocusing: boolean,
+    reportedReward: number,
+    source: 'explorer' | 'panel',
+    holdsTreat: boolean | undefined,
+) => void = () => undefined;
+let onFocusRewarded: (
+    rewardId: number,
+    source: 'explorer' | 'panel',
+    holdsTreat: boolean | undefined,
+) => void = () => undefined;
+let onTreatFed: (source: 'explorer' | 'panel', rewardId: number) => void = () =>
+    undefined;
+let onTreatMissed: (rewardId: number) => void = () => undefined;
+
+let loadedContent: ContentSlot = emptyContent();
+
+function contentFolderPath(): string {
+    return (
+        vscode.workspace
+            .getConfiguration('vscode-pets')
+            .get<string>('contentFolder', '') ?? ''
+    );
+}
+
+async function publishContentSlot(announceError: boolean): Promise<void> {
+    const folder = contentFolderPath();
+    if (!folder) {
+        loadedContent = emptyContent();
+        postLoadedContent();
+        return;
+    }
+    try {
+        loadedContent = await readContentFolder(vscode.Uri.file(folder));
+        postLoadedContent();
+    } catch {
+        if (announceError) {
+            await vscode.window.showErrorMessage('讀不到內容槽資料夾。');
+        }
+    }
+}
+
+async function readContentFolder(folder: vscode.Uri): Promise<ContentSlot> {
+    const entries = await vscode.workspace.fs.readDirectory(folder);
+    const files: { name: string; text: string }[] = [];
+    for (const [name, fileType] of entries) {
+        if (fileType !== vscode.FileType.File || !isContentFileName(name)) {
+            continue;
+        }
+        const bytes = await vscode.workspace.fs.readFile(
+            vscode.Uri.joinPath(folder, name),
+        );
+        files.push({ name, text: new TextDecoder('utf-8').decode(bytes) });
+    }
+    return parseContentFiles(files);
+}
+
+function postLoadedContent(): void {
+    const panel = getPetPanel();
+    if (!panel) {
+        return;
+    }
+    try {
+        panel.sendContent(loadedContent.phrases, loadedContent.items);
+    } catch {
+        // The pets view is not open yet.
+    }
+}
+
+function parsePetLines(text: string): IPetInfo[] {
+    const pets: IPetInfo[] = [];
+    for (const line of text.split('\n')) {
+        if (!line) {
+            continue;
+        }
+        const parts = line.split(',');
+        if (parts.length < 3) {
+            continue;
+        }
+        pets.push({
+            type: parts[0] as PetType,
+            name: parts[1],
+            color: parts[2] as PetColor,
+        });
+    }
+    return pets;
+}
+
+function listPanelPets(): Promise<IPetInfo[]> {
+    const panel = getPetPanel();
+    if (!panel) {
+        return Promise.resolve([]);
+    }
+    let webview: vscode.Webview;
+    try {
+        webview = getWebview() as vscode.Webview;
+    } catch {
+        return Promise.resolve([]);
+    }
+    if (!webview) {
+        return Promise.resolve([]);
+    }
+    return new Promise((resolve) => {
+        // eslint-disable-next-line prefer-const -- closed over by the listener, then assigned once
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const disposable = webview.onDidReceiveMessage(
+            (message: WebviewMessage) => {
+                if (message.command !== 'list-pets') {
+                    return;
+                }
+                if (timer) {
+                    clearTimeout(timer);
+                }
+                disposable.dispose();
+                resolve(parsePetLines(message.text ?? ''));
+            },
+        );
+        timer = setTimeout(() => {
+            disposable.dispose();
+            resolve([]);
+        }, 1500);
+        panel.listPets();
+    });
+}
+
+async function pickCareDog(): Promise<IPetInfo | undefined> {
+    const dogs = (await listPanelPets()).filter(
+        (pet) =>
+            pet.type === PetType.blackDog || pet.type === PetType.puddingDog,
+    );
+    if (dogs.length === 0) {
+        await vscode.window.showInformationMessage(
+            '沒有可以照顧的小黑狗或布丁狗。',
+        );
+        return undefined;
+    }
+    if (dogs.length === 1) {
+        return dogs[0];
+    }
+    const picked = await vscode.window.showQuickPick(
+        dogs.map((dog) => {
+            return new PetQuickPickItem(dog.name, dog.type, dog.color);
+        }),
+        { placeHolder: '選一隻狗' },
+    );
+    if (!picked) {
+        return undefined;
+    }
+    return {
+        name: picked.name,
+        type: picked.type as PetType,
+        color: picked.color as PetColor,
+    };
+}
+
+function handleWebviewMessage(
+    message: WebviewMessage,
+    source: 'explorer' | 'panel',
+) {
     switch (message.command) {
+        case 'panel-ready': {
+            const [pose, reward, held] = message.text.split(':');
+            const reported = Number(reward);
+            onPanelReady(
+                pose === '1',
+                Number.isInteger(reported) && reported > 0 ? reported : 0,
+                source,
+                held === '1' ? true : held === '0' ? false : undefined,
+            );
+            void publishContentSlot(false);
+            void pushDyberConfig();
+            return;
+        }
+        case 'focus-rewarded': {
+            const [idText, held] = message.text.split(':');
+            const rewardId = Number(idText);
+            onFocusRewarded(
+                rewardId,
+                source,
+                held === '1' ? true : held === '0' ? false : undefined,
+            );
+            return;
+        }
+        case 'treat-fed':
+            onTreatFed(source, Number(message.text));
+            return;
+        case 'treat-missed':
+            onTreatMissed(Number(message.text));
+            return;
         case 'alert':
             void vscode.window.showErrorMessage(message.text);
             return;
         case 'info':
             void vscode.window.showInformationMessage(message.text);
             return;
-        case 'panel-ready':
-            void pushDyberConfig();
+        case 'bongo-gamepad':
+            void applyGamepadReport(message.text);
+            return;
+        case 'desk-choice':
+            if (
+                message.text === DESK_PHRASE.allow ||
+                message.text === DESK_PHRASE.decline
+            ) {
+                void vscode.window.showInformationMessage(message.text);
+            }
             return;
     }
 }
@@ -1505,12 +2090,6 @@ class PetPanel extends PetWebviewContainer implements IPetPanel {
 
         this._panel = panel;
 
-        this._panel.webview.onDidReceiveMessage(
-            handleWebviewMessage,
-            null,
-            this._disposables,
-        );
-
         // Set the webview's initial html content
         this._update();
 
@@ -1526,6 +2105,18 @@ class PetPanel extends PetWebviewContainer implements IPetPanel {
             null,
             this._disposables,
         );
+        // Handle messages from the webview
+        this._panel.webview.onDidReceiveMessage(
+            (message) => {
+                handleWebviewMessage(message, 'panel');
+            },
+            null,
+            this._disposables,
+        );
+    }
+
+    public isLive(): boolean {
+        return this._panel.visible;
     }
 
     public tick() {
@@ -1567,11 +2158,17 @@ class PetWebviewViewProvider extends PetWebviewContainer {
 
         webviewView.webview.options = getWebviewOptions(this._extensionUri);
         webviewView.webview.onDidReceiveMessage(
-            handleWebviewMessage,
+            (message) => {
+                handleWebviewMessage(message, 'explorer');
+            },
             null,
             this._disposables,
         );
         webviewView.webview.html = this._getHtmlForWebview(webviewView.webview);
+    }
+
+    public isLive(): boolean {
+        return this._webviewView?.visible === true;
     }
 
     public tick() {
