@@ -1,3 +1,4 @@
+import type { BongoAction } from '../common/bongo';
 import type { DeskPose } from '../common/desk';
 import { PetColor, PetType } from '../common/types';
 import {
@@ -27,6 +28,7 @@ export interface IPetType {
         onChoice?: (choice: string) => void,
     ): boolean;
     chase(ballState: BallState, canvas: HTMLCanvasElement): void;
+    playBongo(action: BongoAction): void;
     speed: number;
     climbSpeed: number;
     climbHeight: number;
@@ -167,6 +169,7 @@ export const enum States {
     chase = 'chase',
     chaseFriend = 'chase-friend',
     chaseCursor = 'chase-cursor',
+    bongo = 'bongo',
     focus = 'focus',
     standRight = 'stand-right',
     standLeft = 'stand-left',
@@ -237,6 +240,19 @@ export function isStateAboveGround(state: States): boolean {
         state === States.land ||
         state === States.wallHangLeft ||
         state === States.wallHangRight
+    );
+}
+
+/// A reload can rebuild this state. Ball chase, friend chase, cursor chase,
+/// a bongo pose, and the writing pause are entered from outside and are not
+/// saved as themselves.
+export function isPersistablePetState(state: States): boolean {
+    return (
+        state !== States.chase &&
+        state !== States.chaseFriend &&
+        state !== States.chaseCursor &&
+        state !== States.bongo &&
+        state !== States.writingNotice
     );
 }
 
@@ -1028,6 +1044,41 @@ export class JumpDownLeftState implements IState {
 
     nextFrame(): FrameResult {
         return fallToNextSurface(this.pet);
+    }
+}
+
+export class BongoState implements IState {
+    label = States.bongo;
+    spriteLabel: string;
+    horizontalDirection: HorizontalDirection;
+    pet: IPetType;
+    private frame = 0;
+    private readonly holdFrames: number;
+
+    constructor(
+        pet: IPetType,
+        spriteLabel: string,
+        facing: 'left' | 'right' | 'natural',
+        holdFrames: number,
+    ) {
+        this.pet = pet;
+        this.spriteLabel = spriteLabel;
+        this.holdFrames = holdFrames;
+        if (facing === 'left') {
+            this.horizontalDirection = HorizontalDirection.left;
+        } else if (facing === 'right') {
+            this.horizontalDirection = HorizontalDirection.right;
+        } else {
+            this.horizontalDirection = HorizontalDirection.natural;
+        }
+    }
+
+    nextFrame(): FrameResult {
+        this.frame++;
+        if (this.frame >= this.holdFrames) {
+            return FrameResult.stateComplete;
+        }
+        return FrameResult.stateContinue;
     }
 }
 

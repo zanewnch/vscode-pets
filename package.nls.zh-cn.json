@@ -75,5 +75,9 @@
     "vscode-pets.theme.castle": "城堡",
     "vscode-pets.theme.beach": "海滩",
     "vscode-pets.theme.winter": "冬日",
-    "vscode-pets.theme.autumn": "秋"
+    "vscode-pets.theme.autumn": "秋",
+    "vscode-pets.bongoGamepad.description": "宠物面板的手柄动作。面板收不到手柄时，此项会显示为不可用。键盘与鼠标的动作仍可使用。",
+    "vscode-pets.bongoGamepad.on": "开启",
+    "vscode-pets.bongoGamepad.off": "关闭",
+    "vscode-pets.bongoGamepad.unavailable": "不可用"
 }

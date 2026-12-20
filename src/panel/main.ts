@@ -17,6 +17,17 @@ import {
     availableColors,
     InvalidPetException,
 } from './pets';
+import {
+    actionForGamepadButton,
+    actionForKeyboard,
+    actionForMouseButton,
+    bongoActionById,
+    BongoAction,
+    BongoGamepadMode,
+    gamepadPressEdges,
+    normalizeBongoGamepadMode,
+    probeGamepadApi,
+} from '../common/bongo';
 import { PetElementState, PetPanelState, setPointerClientX } from './states';
 import { THEMES } from './themes';
 import { setActiveContent, treatById } from './care';
@@ -430,6 +441,101 @@ function initCanvas(name: string): HTMLCanvasElement | null {
 }
 
 let pointerListenersBound = false;
+let bongoInputBound = false;
+let bongoGamepadMode: BongoGamepadMode = 'on';
+let gamepadReports = 0;
+let gamepadProbeSettled = false;
+const gamepadDown: boolean[][] = [];
+
+function playBongoForPets(action: BongoAction) {
+    for (const petEl of allPets.pets) {
+        petEl.pet.playBongo(action);
+    }
+}
+
+function gamepadHost(): {
+    getGamepads?: () => Iterable<Gamepad | null> | null;
+} {
+    if (typeof navigator === 'undefined') {
+        return {};
+    }
+    return navigator;
+}
+
+function publishGamepadAvailability(stateApi: VscodeStateApi) {
+    if (gamepadProbeSettled || gamepadReports >= 2) {
+        return;
+    }
+    gamepadReports += 1;
+    const availability = probeGamepadApi(gamepadHost());
+    stateApi.postMessage({
+        command: 'bongo-gamepad',
+        text: availability,
+    });
+}
+
+function pollGamepadButtons() {
+    if (bongoGamepadMode !== 'on') {
+        return;
+    }
+    const host = gamepadHost();
+    if (typeof host.getGamepads !== 'function') {
+        return;
+    }
+    let pads: Array<Gamepad | null>;
+    try {
+        const polled = host.getGamepads();
+        pads = polled ? Array.from(polled) : [];
+    } catch {
+        return;
+    }
+    pads.forEach((pad, padIndex) => {
+        if (!pad) {
+            gamepadDown[padIndex] = [];
+            return;
+        }
+        const edges = gamepadPressEdges(
+            pad.buttons,
+            gamepadDown[padIndex] ?? [],
+        );
+        gamepadDown[padIndex] = edges.down;
+        for (const index of edges.pressedIndexes) {
+            playBongoForPets(actionForGamepadButton(index));
+        }
+    });
+}
+
+function bindBongoInput(stateApi: VscodeStateApi, mode: string | undefined) {
+    if (mode !== undefined) {
+        bongoGamepadMode = normalizeBongoGamepadMode(mode);
+        gamepadReports = 0;
+        gamepadProbeSettled = false;
+    }
+    publishGamepadAvailability(stateApi);
+    if (bongoInputBound) {
+        return;
+    }
+    bongoInputBound = true;
+    document.addEventListener('keydown', (event) => {
+        if (event.repeat) {
+            return;
+        }
+        playBongoForPets(actionForKeyboard(event.code));
+    });
+    document.addEventListener('mousedown', (event) => {
+        const target = event.target as {
+            closest?: (selector: string) => unknown;
+        } | null;
+        if (
+            target !== null &&
+            typeof target.closest === 'function' &&
+            target.closest('.collision, .pet') !== null
+        ) {
+            return;
+        }
+        playBongoForPets(actionForMouseButton(event.button));
+    });
+}
 
 function bindPointerListeners() {
     if (pointerListenersBound) {
@@ -456,6 +562,7 @@ export function petPanelApp(
     throwBallWithMouse: boolean,
     disableEffects: boolean,
     stateApi?: VscodeStateApi,
+    initialBongoGamepadMode?: string,
 ) {
     if (!stateApi) {
         stateApi = acquireVsCodeApi();
@@ -484,6 +591,7 @@ export function petPanelApp(
     });
     const floor = themeInfo.floor(petSize);
     bindPointerListeners();
+    bindBongoInput(stateApi, initialBongoGamepadMode);
 
     console.log(
         'Starting pet session',
@@ -699,7 +807,18 @@ export function petPanelApp(
                 );
                 break;
             case 'tick':
+                publishGamepadAvailability(stateApi);
+                pollGamepadButtons();
                 onTick();
+                break;
+            case 'bongo-input':
+                playBongoForPets(bongoActionById(String(message.text ?? '')));
+                break;
+            case 'bongo-gamepad-mode':
+                bongoGamepadMode = normalizeBongoGamepadMode(
+                    String(message.text ?? ''),
+                );
+                gamepadProbeSettled = true;
                 break;
             case 'local-reaction':
                 allPets.pets.forEach((pet) => {

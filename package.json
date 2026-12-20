@@ -441,6 +441,21 @@
                         "default": false,
                         "description": "%vscode-pets.disableEffects.description%"
                     },
+                    "vscode-pets.bongoGamepad": {
+                        "type": "string",
+                        "enum": [
+                            "on",
+                            "off",
+                            "unavailable"
+                        ],
+                        "default": "on",
+                        "description": "%vscode-pets.bongoGamepad.description%",
+                        "enumItemLabels": [
+                            "%vscode-pets.bongoGamepad.on%",
+                            "%vscode-pets.bongoGamepad.off%",
+                            "%vscode-pets.bongoGamepad.unavailable%"
+                        ]
+                    },
                     "vscode-pets.contentFolder": {
                         "type": "string",
                         "default": "",
