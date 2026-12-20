@@ -188,6 +188,15 @@ export abstract class BasePetType implements IPetType {
         return floorSurface(this._floor);
     }
 
+    savedPosition(): { left: number; bottom: number } {
+        // Chase is not stored. Persist the floor or ledge the pet returns to,
+        // so a reload does not treat the in-air sprite as its home surface.
+        if (this.currentStateEnum !== States.chaseCursor) {
+            return { left: this._left, bottom: this._bottom };
+        }
+        return this.surfaceAnchor();
+    }
+
     considerLedge(allowInitialPlacement: boolean): void {
         if (!mayStandOnLedge(this.label)) {
             return;
@@ -358,6 +367,22 @@ export abstract class BasePetType implements IPetType {
     }
 
     /**
+     * A ball or a running friend replaces a cursor chase, including one
+     * the writing pause is holding. Land on the floor or ledge first.
+     * The pause still resumes that chase when it ends by itself.
+     */
+    private endCursorChaseForTakeover() {
+        const chasingCursor =
+            this.currentStateEnum === States.chaseCursor ||
+            (this.currentStateEnum === States.writingNotice &&
+                this.holdStateEnum === States.chaseCursor);
+        this.abandonWritingNotice();
+        if (chasingCursor) {
+            this.landOnSurface();
+        }
+    }
+
+    /**
      * Editor text changed. Only 小黑狗 and 布丁狗 pause.
      * Ball chase and friend chase keep going. A cursor chase is held
      * and resumed. The bubble is only the fixed line.
@@ -451,7 +476,7 @@ export abstract class BasePetType implements IPetType {
     }
 
     chase(ballState: BallState, canvas: HTMLCanvasElement) {
-        this.abandonWritingNotice();
+        this.endCursorChaseForTakeover();
         this.currentStateEnum = States.chase;
         this.currentState = new ChaseState(this, ballState, canvas);
     }
@@ -511,7 +536,7 @@ export abstract class BasePetType implements IPetType {
                 this.friend?.isPlaying &&
                 !isStateAboveGround(this.currentStateEnum)
             ) {
-                this.abandonWritingNotice();
+                this.endCursorChaseForTakeover();
                 this.currentState = resolveState(States.chaseFriend, this);
                 this.currentStateEnum = States.chaseFriend;
                 return;
@@ -685,6 +710,7 @@ export abstract class BasePetType implements IPetType {
     }
 
     private resumeWander() {
+        this.landOnSurface();
         const saved = this.wanderState;
         const savedEnum = this.wanderStateEnum;
         this.wanderState = undefined;
@@ -704,7 +730,33 @@ export abstract class BasePetType implements IPetType {
         this.currentState = resolveState(this.currentStateEnum, this);
     }
 
+    private surfaceAnchor(): { left: number; bottom: number } {
+        const surface = this.surface;
+        const maxLeft = Math.max(surface.left, surface.right - this.width);
+        return {
+            left: Math.min(Math.max(this._left, surface.left), maxLeft),
+            bottom: surface.bottom,
+        };
+    }
+
+    private landOnSurface() {
+        const anchor = this.surfaceAnchor();
+        this.positionBottom(anchor.bottom);
+        if (anchor.left !== this.left) {
+            this.positionLeft(anchor.left);
+        }
+    }
+
     private faceCurrentFrame() {
+        const override = this.currentState.facingOverride;
+        if (override === HorizontalDirection.left) {
+            this.faceLeft();
+            return;
+        }
+        if (override === HorizontalDirection.right) {
+            this.faceRight();
+            return;
+        }
         const pointerX = getPointerClientX();
         if (
             pointerX !== undefined &&

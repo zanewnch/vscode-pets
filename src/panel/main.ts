@@ -160,14 +160,15 @@ export function saveState(stateApi?: VscodeStateApi) {
     state.petStates = new Array();
 
     allPets.pets.forEach((petItem) => {
+        const anchor = petItem.pet.savedPosition();
         state.petStates?.push({
             petName: petItem.pet.name,
             petColor: petItem.color,
             petType: petItem.type,
             petState: petItem.pet.getState(),
             petFriend: petItem.pet.friend?.name ?? undefined,
-            elLeft: petItem.el.style.left,
-            elBottom: petItem.el.style.bottom,
+            elLeft: `${anchor.left}px`,
+            elBottom: `${anchor.bottom}px`,
         });
     });
     state.petCounter = petCounter;
@@ -267,7 +268,7 @@ function bindPointerListeners() {
     pointerListenersBound = true;
     // ball.ts assigns window.onmousemove while a throw is armed.
     document.addEventListener('mousemove', (event) => {
-        setPointerClientX(event.clientX);
+        setPointerClientX(event.clientX, event.clientY);
     });
     document.documentElement.addEventListener('mouseleave', () => {
         setPointerClientX(undefined);
