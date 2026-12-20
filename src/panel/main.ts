@@ -30,7 +30,9 @@ import {
 } from '../common/bongo';
 import { PetElementState, PetPanelState, setPointerClientX } from './states';
 import { THEMES } from './themes';
-import { rollCallLine } from './vitals';
+import { setActiveContent, treatById } from './care';
+import { bindDogCare } from './care-input';
+import { VitalsPet, rollCallLine } from './vitals';
 import {
     dynamicThrowOff,
     dynamicThrowOn,
@@ -60,7 +62,21 @@ export function notifyEditorTextChanged(): void {
         pet.pet.noticeEditorWriting();
     });
 }
+
+export function applyDeskSignalToDogs(
+    signal: string,
+    text?: string,
+    onChoice?: (choice: string) => void,
+): void {
+    allPets.pets.forEach((pet) => {
+        pet.pet.applyDeskSignal(signal, text, onChoice);
+    });
+}
 var petCounter: number;
+var focusPose = false;
+var lastFocusReward = 0;
+var eatenFocusReward = 0;
+var panelMessageListener: ((event: MessageEvent) => void) | undefined;
 
 function handleMouseOver(e: MouseEvent) {
     var el = e.currentTarget as HTMLDivElement;
@@ -71,10 +87,155 @@ function handleMouseOver(e: MouseEvent) {
     });
 }
 
+/** Four clicks inside this span look around. One click, after it, yawns if lying. */
+export const PET_CLICK_SPAN_MS = 700;
+
+interface ClickTrack {
+    times: number[];
+    timer: ReturnType<typeof setTimeout> | undefined;
+    quad: boolean;
+}
+
+const clickTracks = new WeakMap<HTMLElement, ClickTrack>();
+
+interface ActiveDrag {
+    collision: HTMLDivElement;
+    pet: IPetType;
+    startX: number;
+    originLeft: number;
+    pulled: boolean;
+    dragging: boolean;
+}
+
+let activeDrag: ActiveDrag | undefined;
+let dragListenersBound = false;
+
+function petFromCollision(el: HTMLDivElement): IPetType | undefined {
+    for (const element of allPets.pets) {
+        if (element.collision === el) {
+            return element.pet;
+        }
+    }
+    return undefined;
+}
+
+function notePetClick(el: HTMLDivElement, pet: IPetType) {
+    let track = clickTracks.get(el);
+    if (!track) {
+        track = { times: [], timer: undefined, quad: false };
+        clickTracks.set(el, track);
+    }
+    const now = Date.now();
+    track.times = track.times.filter((time) => now - time <= PET_CLICK_SPAN_MS);
+    track.times.push(now);
+    if (track.timer) {
+        clearTimeout(track.timer);
+        track.timer = undefined;
+    }
+    if (track.times.length >= 4) {
+        track.times = [];
+        track.quad = true;
+        pet.lookAround();
+        const finished = track;
+        setTimeout(() => {
+            finished.quad = false;
+        }, 0);
+        return;
+    }
+    track.timer = setTimeout(() => {
+        const count = track?.times.length ?? 0;
+        if (track) {
+            track.times = [];
+            track.timer = undefined;
+        }
+        if (count === 1) {
+            pet.yawnToWake();
+        }
+    }, PET_CLICK_SPAN_MS);
+}
+
+function finishActiveDrag(countClick: boolean) {
+    const drag = activeDrag;
+    activeDrag = undefined;
+    if (!drag) {
+        return;
+    }
+    if (drag.dragging) {
+        drag.pet.endFloorDrag();
+        return;
+    }
+    if (countClick && !drag.pulled) {
+        notePetClick(drag.collision, drag.pet);
+    }
+}
+
+function bindDragListeners() {
+    if (dragListenersBound) {
+        return;
+    }
+    dragListenersBound = true;
+    window.addEventListener('mousemove', (event) => {
+        if (!activeDrag) {
+            return;
+        }
+        // The button went up outside the webview, so this move is the release.
+        if (event.buttons === 0) {
+            finishActiveDrag(true);
+            return;
+        }
+        const dx = event.clientX - activeDrag.startX;
+        if (!activeDrag.pulled && Math.abs(dx) >= 4) {
+            activeDrag.pulled = true;
+            activeDrag.dragging = activeDrag.pet.beginFloorDrag();
+        }
+        if (activeDrag.dragging) {
+            activeDrag.pet.moveFloorDrag(activeDrag.originLeft + dx);
+        }
+    });
+    window.addEventListener('mouseup', () => {
+        finishActiveDrag(true);
+    });
+    // Releasing past the webview edge never delivers mouseup here.
+    document.documentElement.addEventListener('mouseleave', () => {
+        finishActiveDrag(false);
+    });
+    window.addEventListener('blur', () => {
+        finishActiveDrag(false);
+    });
+}
+
+function handlePetMouseDown(event: MouseEvent) {
+    if (event.button !== 0) {
+        return;
+    }
+    const el = event.currentTarget as HTMLDivElement;
+    const pet = petFromCollision(el);
+    if (!pet) {
+        return;
+    }
+    activeDrag = {
+        collision: el,
+        pet,
+        startX: event.clientX,
+        originLeft: pet.left,
+        pulled: false,
+        dragging: false,
+    };
+}
+
 function handleDoubleClick(e: MouseEvent) {
     var el = e.currentTarget as HTMLDivElement;
+    if (activeDrag && activeDrag.collision === el && !activeDrag.pulled) {
+        activeDrag = undefined;
+    }
+    const track = clickTracks.get(el);
     allPets.pets.forEach((element) => {
         if (element.collision === el) {
+            // A fourth click is look-around. Do not also wave.
+            if (track?.quad) {
+                track.quad = false;
+                return;
+            }
             element.pet.waveInPlace();
         }
     });
@@ -89,8 +250,13 @@ function startAnimations(
         stateApi = acquireVsCodeApi();
     }
 
+    bindDragListeners();
     collision.addEventListener('mouseover', handleMouseOver);
+    collision.addEventListener('mousedown', handlePetMouseDown);
     collision.addEventListener('dblclick', handleDoubleClick);
+    if (pet instanceof VitalsPet) {
+        bindDogCare(collision, pet);
+    }
 }
 
 function addPetToPanel(
@@ -171,17 +337,22 @@ export function saveState(stateApi?: VscodeStateApi) {
     state.petStates = new Array();
 
     allPets.pets.forEach((petItem) => {
+        const anchor = petItem.pet.savedPosition();
         state.petStates?.push({
             petName: petItem.pet.name,
             petColor: petItem.color,
             petType: petItem.type,
             petState: petItem.pet.getState(),
             petFriend: petItem.pet.friend?.name ?? undefined,
-            elLeft: petItem.el.style.left,
-            elBottom: petItem.el.style.bottom,
+            elLeft: `${anchor.left}px`,
+            elBottom: `${anchor.bottom}px`,
         });
     });
     state.petCounter = petCounter;
+    state.focusPose = focusPose;
+    state.lastFocusReward = lastFocusReward > 0 ? lastFocusReward : undefined;
+    state.eatenFocusReward =
+        eatenFocusReward > 0 ? eatenFocusReward : undefined;
     stateApi?.setState(state);
 }
 
@@ -373,7 +544,7 @@ function bindPointerListeners() {
     pointerListenersBound = true;
     // ball.ts assigns window.onmousemove while a throw is armed.
     document.addEventListener('mousemove', (event) => {
-        setPointerClientX(event.clientX);
+        setPointerClientX(event.clientX, event.clientY);
     });
     document.documentElement.addEventListener('mouseleave', () => {
         setPointerClientX(undefined);
@@ -433,6 +604,19 @@ export function petPanelApp(
 
     // New session
     var state = stateApi?.getState();
+    focusPose = state?.focusPose === true;
+    lastFocusReward =
+        typeof state?.lastFocusReward === 'number' &&
+        Number.isInteger(state.lastFocusReward) &&
+        state.lastFocusReward > 0
+            ? state.lastFocusReward
+            : 0;
+    eatenFocusReward =
+        typeof state?.eatenFocusReward === 'number' &&
+        Number.isInteger(state.eatenFocusReward) &&
+        state.eatenFocusReward > 0
+            ? state.eatenFocusReward
+            : 0;
     if (!state) {
         console.log('No state, starting a new session.');
         petCounter = 1;
@@ -454,6 +638,11 @@ export function petPanelApp(
     } else {
         console.log('Recovering state - ', state);
         recoverState(basePetUri, petSize, floor, stateApi);
+        if (focusPose) {
+            allPets.pets.forEach((pet) => {
+                pet.pet.beginFocus();
+            });
+        }
     }
 
     initCanvas(PET_CANVAS_ID);
@@ -498,8 +687,17 @@ export function petPanelApp(
         windowLoaded = true;
     });
 
-    // Handle messages sent from the extension to the webview
-    window.addEventListener('message', (event): void => {
+    const snacksLeft = () =>
+        allPets.pets.some((pet) => pet.pet.pendingTreats > 0);
+    const rewardReport = (rewardId: number) =>
+        `${rewardId}:${snacksLeft() ? '1' : '0'}`;
+
+    // Handle messages sent from the extension to the webview.
+    // A reloaded page replaces this listener so a saved event is handled once.
+    if (panelMessageListener) {
+        window.removeEventListener('message', panelMessageListener);
+    }
+    panelMessageListener = (event): void => {
         const message = event.data; // The json data that the extension sent
         switch (message.command) {
             case 'throw-with-mouse':
@@ -513,20 +711,22 @@ export function petPanelApp(
                 throwAndChase(allPets.pets);
                 break;
             case 'spawn-pet':
-                allPets.push(
-                    addPetToPanel(
-                        message.type,
-                        basePetUri,
-                        message.color,
-                        petSize,
-                        randomStartPosition(),
-                        floor,
-                        floor,
-                        message.name ?? randomName(message.type),
-                        stateApi,
-                        true,
-                    ),
+                const spawned = addPetToPanel(
+                    message.type,
+                    basePetUri,
+                    message.color,
+                    petSize,
+                    randomStartPosition(),
+                    floor,
+                    floor,
+                    message.name ?? randomName(message.type),
+                    stateApi,
+                    true,
                 );
+                allPets.push(spawned);
+                if (focusPose) {
+                    spawned.pet.beginFocus();
+                }
                 saveState(stateApi);
                 break;
 
@@ -594,6 +794,18 @@ export function petPanelApp(
             case 'editor-text-changed':
                 notifyEditorTextChanged();
                 break;
+            case 'desk-signal':
+                applyDeskSignalToDogs(
+                    String(message.signal ?? ''),
+                    typeof message.text === 'string' ? message.text : undefined,
+                    (choice) => {
+                        stateApi?.postMessage({
+                            command: 'desk-choice',
+                            text: choice,
+                        });
+                    },
+                );
+                break;
             case 'tick':
                 publishGamepadAvailability(stateApi);
                 pollGamepadButtons();
@@ -608,8 +820,218 @@ export function petPanelApp(
                 );
                 gamepadProbeSettled = true;
                 break;
+            case 'local-reaction':
+                allPets.pets.forEach((pet) => {
+                    pet.pet.showLocalReaction(message.reaction);
+                });
+                break;
+            case 'reminder':
+                allPets.pets.forEach((pet) => {
+                    pet.pet.showReminder(message.text);
+                });
+                break;
+            case 'focus-start':
+                focusPose = true;
+                allPets.pets.forEach((pet) => {
+                    pet.pet.beginFocus();
+                });
+                saveState(stateApi);
+                break;
+            case 'focus-complete': {
+                const rewardId = Number(message.text);
+                const knownReward = Number.isInteger(rewardId) && rewardId > 0;
+                focusPose = false;
+                if (knownReward && rewardId === lastFocusReward) {
+                    allPets.pets.forEach((pet) => {
+                        pet.pet.endFocus(false);
+                    });
+                    saveState(stateApi);
+                    stateApi?.postMessage({
+                        command: 'focus-rewarded',
+                        text: rewardReport(rewardId),
+                    });
+                    break;
+                }
+                let treatGiven = false;
+                allPets.pets.forEach((pet) => {
+                    if (!pet.pet.endFocus(true)) {
+                        return;
+                    }
+                    if (!treatGiven) {
+                        treatGiven = pet.pet.giveTreat();
+                    }
+                });
+                if (!treatGiven) {
+                    for (const pet of allPets.pets) {
+                        if (!pet.pet.rewardFocus()) {
+                            continue;
+                        }
+                        if (!treatGiven) {
+                            treatGiven = pet.pet.giveTreat();
+                        }
+                    }
+                }
+                if (knownReward) {
+                    lastFocusReward = rewardId;
+                }
+                saveState(stateApi);
+                if (knownReward) {
+                    stateApi?.postMessage({
+                        command: 'focus-rewarded',
+                        text: rewardReport(rewardId),
+                    });
+                }
+                break;
+            }
+            case 'focus-cancel':
+                focusPose = false;
+                allPets.pets.forEach((pet) => {
+                    pet.pet.endFocus(false);
+                });
+                saveState(stateApi);
+                break;
+            case 'feed-treat': {
+                let fed = false;
+                for (const pet of allPets.pets) {
+                    if (pet.pet.feedTreat()) {
+                        fed = true;
+                        break;
+                    }
+                }
+                if (!fed) {
+                    stateApi?.postMessage({
+                        command: 'info',
+                        text: '還沒有點心',
+                    });
+                    break;
+                }
+                if (!snacksLeft() && lastFocusReward > 0) {
+                    eatenFocusReward = lastFocusReward;
+                }
+                saveState(stateApi);
+                if (!snacksLeft() && lastFocusReward > 0) {
+                    stateApi?.postMessage({
+                        command: 'treat-fed',
+                        text: String(lastFocusReward),
+                    });
+                }
+                break;
+            }
+            case 'feed-held-treat': {
+                const rewardId = Number(message.text);
+                const known = Number.isInteger(rewardId) && rewardId > 0;
+                if (!known) {
+                    stateApi?.postMessage({
+                        command: 'info',
+                        text: '還沒有點心',
+                    });
+                    break;
+                }
+                if (eatenFocusReward === rewardId) {
+                    stateApi?.postMessage({
+                        command: 'info',
+                        text: '還沒有點心',
+                    });
+                    stateApi?.postMessage({
+                        command: 'treat-missed',
+                        text: String(rewardId),
+                    });
+                    break;
+                }
+                const acknowledge = () => {
+                    saveState(stateApi);
+                    stateApi?.postMessage({
+                        command: 'treat-fed',
+                        text: String(rewardId),
+                    });
+                };
+                if (lastFocusReward === rewardId && snacksLeft()) {
+                    let fed = false;
+                    for (const pet of allPets.pets) {
+                        if (pet.pet.feedTreat()) {
+                            fed = true;
+                            break;
+                        }
+                    }
+                    if (fed) {
+                        if (!snacksLeft()) {
+                            eatenFocusReward = rewardId;
+                        }
+                        acknowledge();
+                        break;
+                    }
+                }
+                let fed = false;
+                for (const pet of allPets.pets) {
+                    if (!pet.pet.giveTreat()) {
+                        continue;
+                    }
+                    fed = pet.pet.feedTreat();
+                    break;
+                }
+                if (!fed) {
+                    stateApi?.postMessage({
+                        command: 'info',
+                        text: '還沒有點心',
+                    });
+                    stateApi?.postMessage({
+                        command: 'treat-missed',
+                        text: String(rewardId),
+                    });
+                    break;
+                }
+                lastFocusReward = rewardId;
+                eatenFocusReward = rewardId;
+                acknowledge();
+                break;
+            }
+            case 'forget-reward': {
+                const rewardId = Number(message.text);
+                if (
+                    !Number.isInteger(rewardId) ||
+                    rewardId <= 0 ||
+                    lastFocusReward !== rewardId
+                ) {
+                    break;
+                }
+                for (const pet of allPets.pets) {
+                    if (pet.pet.dropTreat()) {
+                        break;
+                    }
+                }
+                saveState(stateApi);
+                break;
+            }
+            case 'content-slot':
+                setActiveContent({
+                    phrases: stringList(message.phrases),
+                    items: itemList(message.items),
+                });
+                break;
+            case 'feed':
+                withDog(message, (dog) => {
+                    const treat = treatById(String(message.treatId ?? ''));
+                    if (treat) {
+                        dog.feed(treat);
+                    }
+                });
+                saveState(stateApi);
+                break;
+            case 'work':
+                withDog(message, (dog) => {
+                    dog.startWork(Number(message.durationMs));
+                });
+                saveState(stateApi);
+                break;
+            case 'climb':
+                withDog(message, (dog) => {
+                    dog.startClimb();
+                });
+                saveState(stateApi);
+                break;
         }
-    });
+    };
+    window.addEventListener('message', panelMessageListener);
 
     window.addEventListener('resize', function () {
         initCanvas(PET_CANVAS_ID);
@@ -621,4 +1043,52 @@ export function petPanelApp(
             themeInfo.effect.handleResize();
         }
     });
+
+    stateApi?.postMessage({
+        command: 'panel-ready',
+        text: `${focusPose ? '1' : '0'}:${lastFocusReward}:${
+            snacksLeft() ? '1' : '0'
+        }`,
+    });
+}
+
+function withDog(
+    message: { name?: string; type?: string; color?: string },
+    action: (dog: VitalsPet) => void,
+): void {
+    if (!message.name || !message.type || !message.color) {
+        return;
+    }
+    const found = allPets.locatePet(message.name, message.type, message.color);
+    if (found && found.pet instanceof VitalsPet) {
+        action(found.pet);
+    }
+}
+
+function stringList(value: unknown): string[] {
+    if (!Array.isArray(value)) {
+        return [];
+    }
+    return value.filter((entry): entry is string => typeof entry === 'string');
+}
+
+function itemList(value: unknown): { name: string; emoji: string }[] {
+    if (!Array.isArray(value)) {
+        return [];
+    }
+    const items: { name: string; emoji: string }[] = [];
+    for (const entry of value) {
+        if (!entry || typeof entry !== 'object') {
+            continue;
+        }
+        const record = entry as { name?: unknown; emoji?: unknown };
+        if (typeof record.name !== 'string' || record.name.length === 0) {
+            continue;
+        }
+        items.push({
+            name: record.name,
+            emoji: typeof record.emoji === 'string' ? record.emoji : '🍪',
+        });
+    }
+    return items;
 }

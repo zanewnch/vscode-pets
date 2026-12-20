@@ -59,6 +59,18 @@ export class PuddingDog extends VitalsPet {
                     States.runRight,
                 ],
             },
+            {
+                state: States.lookAround,
+                possibleNextStates: [States.sitIdle],
+            },
+            {
+                state: States.yawn,
+                possibleNextStates: [States.sitIdle],
+            },
+            {
+                state: States.stepInPlace,
+                possibleNextStates: [States.sitIdle],
+            },
         ],
     };
     get emoji(): string {
@@ -69,10 +81,7 @@ export class PuddingDog extends VitalsPet {
     }
 
     swipe() {
-        if (
-            this.currentStateEnum === States.swipe ||
-            this.currentStateEnum === States.writingNotice
-        ) {
+        if (this.swipeBlocked()) {
             return;
         }
         this.holdState = this.currentState;
