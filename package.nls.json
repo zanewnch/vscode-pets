@@ -9,6 +9,10 @@
     "vscode-pets.delete-pet.title": "Delete pet",
     "vscode-pets.remove-all-pets.title": "Remove all pets",
     "vscode-pets.roll-call.title": "Roll call",
+    "vscode-pets.feed.title": "Feed",
+    "vscode-pets.work.title": "Go to work",
+    "vscode-pets.climb.title": "Climb onto the ledge",
+    "vscode-pets.load-content.title": "Load content folder",
     "vscode-pets.change-theme.title": "Change theme",
 
     "vscode-pets.petColor.description": "Color of the pet",
@@ -18,6 +22,7 @@
     "vscode-pets.theme.description": "Theme",
     "vscode-pets.throwBallWithMouse.description": "Throw ball with mouse",
     "vscode-pets.disableEffects.description": "Disable effects",
+    "vscode-pets.contentFolder.description": "Folder of speech lines, item names, and a text behavior file. Code in that folder is not run.",
 
     "vscode-pets.petColor.black" : "Black",
     "vscode-pets.petColor.lightbrown" : "Light Brown",
