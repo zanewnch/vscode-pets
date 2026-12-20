@@ -8,7 +8,7 @@ import {
     ColorThemeKind,
     WebviewMessage,
 } from '../common/types';
-import { IPetType } from './states';
+import { IPetType, States } from './states';
 import {
     createPet,
     PetCollection,
@@ -17,6 +17,17 @@ import {
     availableColors,
     InvalidPetException,
 } from './pets';
+import { BasePetType } from './basepettype';
+import {
+    FOCUS_LINE,
+    applySoundSettings,
+    completeFocus,
+    followerLefts,
+    isFollowQueueOn,
+    isTravelingState,
+    playPetSound,
+    setFollowQueue,
+} from './dyber';
 import {
     actionForGamepadButton,
     actionForKeyboard,
@@ -32,7 +43,7 @@ import { PetElementState, PetPanelState, setPointerClientX } from './states';
 import { THEMES } from './themes';
 import { setActiveContent, treatById } from './care';
 import { bindDogCare } from './care-input';
-import { VitalsPet, rollCallLine } from './vitals';
+import { hasVitals, holdsFocusPose, rollCallLine, VitalsPet } from './vitals';
 import {
     dynamicThrowOff,
     dynamicThrowOn,
@@ -676,9 +687,13 @@ export function petPanelApp(
     const onTick = () => {
         if (windowLoaded) {
             allPets.seekNewFriends();
-            allPets.pets.forEach((petItem) => {
-                petItem.pet.nextFrame();
-            });
+            const finishedFocus = stepPets();
+            if (finishedFocus) {
+                stateApi?.postMessage({
+                    command: 'info',
+                    text: FOCUS_LINE,
+                });
+            }
             saveState(stateApi);
         }
     };
@@ -811,6 +826,23 @@ export function petPanelApp(
                 pollGamepadButtons();
                 onTick();
                 break;
+            case 'dyber-config':
+                setFollowQueue(message.followQueue === true);
+                applySoundSettings({
+                    enabled: message.soundEnabled === true,
+                    volume: Number(message.soundVolume),
+                    feedUrl: String(message.feedUrl ?? ''),
+                    focusUrl: String(message.focusUrl ?? ''),
+                });
+                break;
+            case 'set-vital':
+                setDogVital(
+                    message.stat === 'affection' ? 'affection' : 'satiety',
+                    Number(message.value),
+                    typeof message.name === 'string' ? message.name : undefined,
+                    stateApi,
+                );
+                break;
             case 'bongo-input':
                 playBongoForPets(bongoActionById(String(message.text ?? '')));
                 break;
@@ -874,6 +906,7 @@ export function petPanelApp(
                 if (knownReward) {
                     lastFocusReward = rewardId;
                 }
+                playPetSound('focus');
                 saveState(stateApi);
                 if (knownReward) {
                     stateApi?.postMessage({
@@ -908,6 +941,7 @@ export function petPanelApp(
                 if (!snacksLeft() && lastFocusReward > 0) {
                     eatenFocusReward = lastFocusReward;
                 }
+                playPetSound('feed');
                 saveState(stateApi);
                 if (!snacksLeft() && lastFocusReward > 0) {
                     stateApi?.postMessage({
@@ -1033,12 +1067,13 @@ export function petPanelApp(
     };
     window.addEventListener('message', panelMessageListener);
 
+    stateApi?.postMessage({ command: 'panel-ready', text: '' });
+
     window.addEventListener('resize', function () {
         initCanvas(PET_CANVAS_ID);
         initCanvas(FOREGROUND_EFFECT_CANVAS_ID);
         initCanvas(BACKGROUND_EFFECT_CANVAS_ID);
 
-        // If current theme has an effect, handle resize
         if (themeInfo.effect) {
             themeInfo.effect.handleResize();
         }
@@ -1091,4 +1126,102 @@ function itemList(value: unknown): { name: string; emoji: string }[] {
         });
     }
     return items;
+}
+
+export function stepPets(now = Date.now()): boolean {
+    const finishedFocus = completeFocus(now);
+    if (finishedFocus) {
+        for (const item of allPets.pets) {
+            if (item.pet instanceof VitalsPet) {
+                item.pet.showSpeechBubble(FOCUS_LINE);
+            }
+        }
+        playPetSound('focus');
+    }
+    const pets = allPets.pets;
+    const queue = isFollowQueueOn() && pets.length > 1;
+    pets.forEach((item, index) => {
+        if (queue && index > 0 && linesUp(item.pet)) {
+            return;
+        }
+        item.pet.nextFrame();
+    });
+    if (queue) {
+        lineUp(pets);
+    }
+    return finishedFocus;
+}
+
+function linesUp(pet: IPetType): boolean {
+    const state = (pet as BasePetType).currentStateEnum;
+    if (state === States.chase || state === States.writingNotice) {
+        return false;
+    }
+    return !holdsFocusPose(pet);
+}
+
+function lineUp(pets: PetElement[]): void {
+    const leader = pets[0].pet as BasePetType;
+    const queued = pets.slice(1).filter((item) => linesUp(item.pet));
+    const maxRight = Math.max(leader.footprint, window.innerWidth);
+    const slots = followerLefts(
+        leader.left,
+        leader.footprint,
+        leader.facingLeft,
+        queued.map((item) => (item.pet as BasePetType).footprint),
+        0,
+        maxRight,
+    );
+    const moving = isTravelingState(leader.currentStateEnum);
+    queued.forEach((item, index) => {
+        const pet = item.pet as BasePetType;
+        const slot = slots[index];
+        if (slot === undefined) {
+            return;
+        }
+        pet.positionLeft(slot);
+        pet.positionBottom(leader.bottom);
+        const sprite = pet.showQueuedSprite(moving, leader.facingLeft);
+        if (hasVitals(pet)) {
+            pet.vitals.observe(sprite);
+        }
+    });
+}
+
+function dogElements(): PetElement[] {
+    return allPets.pets.filter((item) => item.pet instanceof VitalsPet);
+}
+
+function setDogVital(
+    which: 'satiety' | 'affection',
+    value: number,
+    name: string | undefined,
+    stateApi?: VscodeStateApi,
+): void {
+    const dogs = dogElements().filter(
+        (item) => !name || item.pet.name === name,
+    );
+    if (dogs.length === 0) {
+        stateApi?.postMessage({
+            command: 'info',
+            text: '沒有小黑狗或布丁狗',
+        });
+        return;
+    }
+    const label = which === 'satiety' ? '飽食' : '好感';
+    for (const item of dogs) {
+        if (item.pet instanceof VitalsPet) {
+            item.pet.vitals.setVital(which, value);
+        }
+    }
+    const first = dogs[0];
+    if (!first || !(first.pet instanceof VitalsPet)) {
+        return;
+    }
+    const shown = first.pet.vitals[which];
+    stateApi?.postMessage({
+        command: 'info',
+        text: `${label} ${shown}`,
+    });
+    saveState(stateApi);
 }

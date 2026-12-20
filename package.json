@@ -163,6 +163,16 @@
                 "category": "Pet Coding"
             },
             {
+                "command": "vscode-pets.set-dog-vital",
+                "title": "%vscode-pets.set-dog-vital.title%",
+                "category": "Pet Coding"
+            },
+            {
+                "command": "vscode-pets.toggle-follow-queue",
+                "title": "%vscode-pets.toggle-follow-queue.title%",
+                "category": "Pet Coding"
+            },
+            {
                 "command": "vscode-pets.desk-event",
                 "title": "Desk event",
                 "category": "Pet Coding"
@@ -440,6 +450,33 @@
                         "type": "boolean",
                         "default": false,
                         "description": "%vscode-pets.disableEffects.description%"
+                    },
+                    "vscode-pets.followQueue": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "%vscode-pets.followQueue.description%"
+                    },
+                    "vscode-pets.soundEnabled": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "%vscode-pets.soundEnabled.description%"
+                    },
+                    "vscode-pets.soundVolume": {
+                        "type": "number",
+                        "default": 50,
+                        "minimum": 0,
+                        "maximum": 100,
+                        "description": "%vscode-pets.soundVolume.description%"
+                    },
+                    "vscode-pets.soundFeed": {
+                        "type": "string",
+                        "default": "",
+                        "description": "%vscode-pets.soundFeed.description%"
+                    },
+                    "vscode-pets.soundFocus": {
+                        "type": "string",
+                        "default": "",
+                        "description": "%vscode-pets.soundFocus.description%"
                     },
                     "vscode-pets.bongoGamepad": {
                         "type": "string",

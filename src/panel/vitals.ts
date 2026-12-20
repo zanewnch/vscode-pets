@@ -6,6 +6,12 @@ import {
 } from '../common/reactions';
 import { BasePetType } from './basepettype';
 import {
+    isFocusRunning,
+    isFollowQueueOn,
+    isWanderChoice,
+    wanderStateForVitals,
+} from './dyber';
+import {
     CURE_HEALTH,
     HEALTH_START,
     LEVEL_MINUTES,
@@ -25,7 +31,9 @@ import {
 import {
     ClimbToLedgeState,
     FrameResult,
+    getPointerClientX,
     IPetType,
+    isStateAboveGround,
     PetInstanceState,
     resolveState,
     SettleFallState,
@@ -318,6 +326,16 @@ export class PetVitals {
         this.satiety = clampVital(this.satiety + Math.trunc(points));
     }
 
+    /** Store a 飽食 or 好感 the user typed. Same 0–100 clamp, no new stat. */
+    setVital(which: 'satiety' | 'affection', value: number): void {
+        const next = clampVital(value);
+        if (which === 'satiety') {
+            this.satiety = next;
+        } else {
+            this.affection = next;
+        }
+    }
+
     private passTime(elapsedMs: number): void {
         if (elapsedMs <= 0) {
             return;
@@ -511,7 +529,35 @@ export abstract class VitalsPet extends BasePetType {
     private speechIndex = 0;
     private illnessAnnounced = false;
 
-    nextFrame() {
+    protected override blocksCursorChase(): boolean {
+        return isFocusRunning();
+    }
+
+    override get canSwipe(): boolean {
+        if (this.mode !== 'free' || this.vitals.isIll() || isFocusRunning()) {
+            return false;
+        }
+        return super.canSwipe;
+    }
+
+    override chooseNextState(fromState: States): States {
+        const atLeft = this.left <= this.surface.left;
+        const atRight = this.left + this.width >= this.surface.right;
+        const picked = wanderStateForVitals(
+            this.vitals.satiety,
+            this.vitals.affection,
+            fromState,
+            Math.random(),
+            atLeft,
+            atRight,
+        );
+        if (picked && isWanderChoice(fromState)) {
+            return picked;
+        }
+        return super.chooseNextState(fromState);
+    }
+
+    override nextFrame() {
         if (this.mode !== 'free') {
             this.stepMode();
             return;
@@ -522,6 +568,11 @@ export abstract class VitalsPet extends BasePetType {
             this.renderFrame();
             return;
         }
+        if (holdsFocusPose(this)) {
+            this.vitals.observe('idle');
+            this.holdFocusPose();
+            return;
+        }
         this.illnessAnnounced = false;
         const sprite =
             this.currentStateEnum === States.focus
@@ -529,6 +580,22 @@ export abstract class VitalsPet extends BasePetType {
                 : this.observedSprite();
         this.vitals.observe(sprite);
         super.nextFrame();
+    }
+
+    private holdFocusPose(): void {
+        if (this.currentStateEnum !== States.sitIdle) {
+            this.beginFloorState(States.sitIdle);
+        }
+        this.setAnimation('idle');
+        const pointerX = getPointerClientX();
+        if (pointerX === undefined) {
+            return;
+        }
+        if (this.left > pointerX) {
+            this.faceLeft();
+        } else {
+            this.faceRight();
+        }
     }
 
     giveTreat(): boolean {
@@ -569,13 +636,6 @@ export abstract class VitalsPet extends BasePetType {
             return false;
         }
         return super.canChase;
-    }
-
-    get canSwipe(): boolean {
-        if (this.mode !== 'free' || this.vitals.isIll()) {
-            return false;
-        }
-        return super.canSwipe;
     }
 
     chase(
@@ -808,4 +868,33 @@ export abstract class VitalsPet extends BasePetType {
         this.currentState = new StillSpriteState(this, label, sprite);
         this.currentStateEnum = label;
     }
+}
+
+/**
+ * Dogs in focus stand still.
+ * A ball chase, or a friend who is still running left or right, keeps going.
+ * The writing pause also keeps its own timer.
+ */
+export function holdsFocusPose(pet: IPetType): boolean {
+    if (!isFocusRunning() || !(pet instanceof VitalsPet)) {
+        return false;
+    }
+    if (pet.currentStateEnum === States.chase) {
+        return false;
+    }
+    if (pet.currentStateEnum === States.writingNotice) {
+        return false;
+    }
+    return !friendStillRunning(pet);
+}
+
+/** Friend chase outranks focus only while that friend is running. */
+function friendStillRunning(pet: VitalsPet): boolean {
+    return (
+        !isFollowQueueOn() &&
+        pet.hasFriend &&
+        pet.friend?.isPlaying === true &&
+        pet.isMoving &&
+        !isStateAboveGround(pet.currentStateEnum)
+    );
 }

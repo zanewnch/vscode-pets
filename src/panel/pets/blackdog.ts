@@ -1,4 +1,5 @@
 import { PetColor } from '../../common/types';
+import { isFocusRunning } from '../dyber';
 import { resolveState, States } from '../states';
 import { VitalsPet } from '../vitals';
 
@@ -92,6 +93,9 @@ export class BlackDog extends VitalsPet {
     }
 
     waveInPlace(): boolean {
+        if (isFocusRunning()) {
+            return false;
+        }
         return this.waveOnFloor();
     }
 }
