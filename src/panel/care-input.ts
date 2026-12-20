@@ -25,13 +25,16 @@ export function bindDogCare(collision: HTMLDivElement, pet: VitalsPet): void {
         dragging = false;
 
         const move = (ev: MouseEvent) => {
-            const distance = Math.hypot(
-                ev.clientX - startX,
-                ev.clientY - startY,
-            );
-            if (!dragging && distance >= DRAG_PX) {
-                dragging = true;
-                pet.beginCarry(ev.clientX, pointerBottom(ev.clientY, pet));
+            const dx = ev.clientX - startX;
+            const dy = ev.clientY - startY;
+            if (!dragging) {
+                if (pet.dragging) {
+                    return;
+                }
+                if (Math.abs(dy) >= DRAG_PX && Math.abs(dy) > Math.abs(dx)) {
+                    dragging = true;
+                    pet.beginCarry(ev.clientX, pointerBottom(ev.clientY, pet));
+                }
             }
             if (dragging) {
                 pet.dragCarry(ev.clientX, pointerBottom(ev.clientY, pet));

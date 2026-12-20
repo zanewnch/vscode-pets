@@ -526,7 +526,7 @@ export abstract class VitalsPet extends BasePetType {
         const sprite =
             this.currentStateEnum === States.focus
                 ? 'focus'
-                : this.currentState.spriteLabel;
+                : this.observedSprite();
         this.vitals.observe(sprite);
         super.nextFrame();
     }

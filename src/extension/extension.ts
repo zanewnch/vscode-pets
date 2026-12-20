@@ -16,6 +16,12 @@ import {
 } from '../common/types';
 import { randomName } from '../common/names';
 import * as localize from '../common/localize';
+import {
+    DESK_PHRASE,
+    DeskQuietClock,
+    normalizeDeskSignal,
+    SLEEP_AFTER_QUIET_MS,
+} from '../common/desk';
 import { availableColors, normalizeColor } from '../panel/pets';
 import {
     FocusSurface,
@@ -400,13 +406,58 @@ export function activate(context: vscode.ExtensionContext) {
             updateExtensionPositionContext,
         ),
     );
+    const deskClock = new DeskQuietClock();
+    let deskSleepTimer: ReturnType<typeof setTimeout> | undefined;
+    const postDeskSignal = (signal: string, text?: string) => {
+        try {
+            getPetPanel()?.deskSignal(signal, text);
+        } catch {
+            return;
+        }
+    };
+    context.subscriptions.push({
+        dispose: () => {
+            if (deskSleepTimer) {
+                clearTimeout(deskSleepTimer);
+            }
+        },
+    });
     context.subscriptions.push(
         vscode.workspace.onDidChangeTextDocument((event) => {
             const message = messageForEditorTextChange(event);
-            if (message) {
-                postEditorTextChanged(message);
+            if (!message) {
+                return;
             }
+            const cleared = deskClock.noteEdit(Date.now());
+            if (cleared) {
+                postDeskSignal(cleared);
+            }
+            postEditorTextChanged(message);
+            if (deskSleepTimer) {
+                clearTimeout(deskSleepTimer);
+            }
+            deskSleepTimer = setTimeout(() => {
+                const signal = deskClock.poll(Date.now());
+                if (signal) {
+                    postDeskSignal(signal);
+                }
+            }, SLEEP_AFTER_QUIET_MS);
         }),
+    );
+    context.subscriptions.push(
+        vscode.commands.registerCommand(
+            'vscode-pets.desk-event',
+            (signal?: unknown, text?: unknown) => {
+                const normalized = normalizeDeskSignal(signal);
+                if (!normalized) {
+                    return;
+                }
+                postDeskSignal(
+                    normalized,
+                    typeof text === 'string' ? text : undefined,
+                );
+            },
+        ),
     );
     updateStatusBar();
 
@@ -1113,6 +1164,7 @@ interface IPetPanel {
     updateDisableEffects(disableEffects: boolean): void;
     tick(): void;
     dispose(): void;
+    deskSignal(signal: string, text?: string): void;
 }
 
 class PetWebviewContainer implements IPetPanel {
@@ -1215,6 +1267,18 @@ class PetWebviewContainer implements IPetPanel {
         void this.getWebview().postMessage({
             command: 'throw-ball',
         });
+    }
+
+    public deskSignal(signal: string, text?: string): void {
+        try {
+            void this.getWebview().postMessage({
+                command: 'desk-signal',
+                signal,
+                text,
+            });
+        } catch {
+            return;
+        }
     }
 
     public feedPet(name: string, type: string, color: string, treatId: string) {
@@ -1579,6 +1643,7 @@ function handleWebviewMessage(
                 source,
                 held === '1' ? true : held === '0' ? false : undefined,
             );
+            void publishContentSlot(false);
             return;
         }
         case 'focus-rewarded': {
@@ -1603,8 +1668,13 @@ function handleWebviewMessage(
         case 'info':
             void vscode.window.showInformationMessage(message.text);
             return;
-        case 'panel-ready':
-            void publishContentSlot(false);
+        case 'desk-choice':
+            if (
+                message.text === DESK_PHRASE.allow ||
+                message.text === DESK_PHRASE.decline
+            ) {
+                void vscode.window.showInformationMessage(message.text);
+            }
             return;
     }
 }
