@@ -1283,15 +1283,12 @@ suite('Exclusive Pets (Zane & Luna) Test Suite', () => {
         }
     }
 
-    function assertNoVitals(pet: IPetType) {
-        const stats = pet as unknown as {
-            飽食?: number;
-            精力?: number;
-            好感?: number;
+    function vitalNumbers(pet: BlackDog | PuddingDog) {
+        return {
+            satiety: pet.vitals.satiety,
+            energy: pet.vitals.energy,
+            affection: pet.vitals.affection,
         };
-        assert.strictEqual(stats.飽食, undefined);
-        assert.strictEqual(stats.精力, undefined);
-        assert.strictEqual(stats.好感, undefined);
     }
 
     test('Pauses wandering on an edit, then returns to the same wander and greeting', () => {
@@ -1323,6 +1320,7 @@ suite('Exclusive Pets (Zane & Luna) Test Suite', () => {
             pet.recoverState({ currentStateEnum: States.walkRight });
             const wandering = pet.currentState;
             const left = pet.left;
+            const vitals = vitalNumbers(pet);
             assert.strictEqual(pet.noticeEditorWriting(), true);
             assert.strictEqual(pet.currentStateEnum, States.writingNotice);
             assert.ok(image.src.endsWith(`${colorName}_idle_8fps.gif`));
@@ -1330,7 +1328,7 @@ suite('Exclusive Pets (Zane & Luna) Test Suite', () => {
             assert.strictEqual(speech.style.display, 'block');
             assert.strictEqual(pet.hello, greeting);
             assert.strictEqual(pet.canSwipe, false);
-            assertNoVitals(pet);
+            assert.deepStrictEqual(vitalNumbers(pet), vitals);
 
             pet.swipe();
             assert.strictEqual(pet.currentStateEnum, States.writingNotice);
@@ -1348,7 +1346,7 @@ suite('Exclusive Pets (Zane & Luna) Test Suite', () => {
             assert.strictEqual(pet.currentStateEnum, States.walkRight);
             assert.strictEqual(speech.style.display, 'none');
             assert.strictEqual(pet.hello, greeting);
-            assertNoVitals(pet);
+            assert.deepStrictEqual(vitalNumbers(pet), vitals);
             pet.nextFrame();
             assert.ok(image.src.endsWith(`${colorName}_walk_8fps.gif`));
             assert.ok(pet.left > left);
@@ -1490,6 +1488,92 @@ suite('Exclusive Pets (Zane & Luna) Test Suite', () => {
         assert.strictEqual(paused.pet.currentStateEnum, States.chaseFriend);
         assert.strictEqual(paused.pet.holdState, undefined);
         assert.strictEqual(paused.speech.style.display, 'none');
+    });
+
+    test('A ball thrown during the pause still reaches the dog', () => {
+        const { pet, image, speech } = createExclusivePet(
+            PetType.blackDog,
+            PetColor.black,
+            'Zane',
+        );
+        pet.recoverState({ currentStateEnum: States.walkRight });
+        pet.noticeEditorWriting();
+        assert.strictEqual(pet.canChase, true);
+        const canvas = document.createElement('canvas');
+        canvas.height = 400;
+        if (pet.canChase && canvas) {
+            pet.chase(new BallState(400, 10, 0, 0), canvas);
+        }
+        assert.strictEqual(pet.currentStateEnum, States.chase);
+        assert.strictEqual(speech.style.display, 'none');
+        pet.nextFrame();
+        assert.ok(image.src.endsWith('black_run_8fps.gif'));
+    });
+
+    test('The pointer does not start a cursor chase during the pause', () => {
+        const { pet, speech } = createExclusivePet(
+            PetType.puddingDog,
+            PetColor.yellow,
+            'Luna',
+        );
+        pet.recoverState({ currentStateEnum: States.walkRight });
+        const vitals = vitalNumbers(pet);
+        setPointerClientX(180);
+        try {
+            assert.strictEqual(pet.noticeEditorWriting(), true);
+            pet.nextFrame();
+            assert.strictEqual(pet.currentStateEnum, States.writingNotice);
+            assert.strictEqual(speech.textContent, '你在寫東西');
+            assert.deepStrictEqual(vitalNumbers(pet), vitals);
+        } finally {
+            setPointerClientX(undefined);
+        }
+    });
+
+    test('Making friends does not replace the writing line', async () => {
+        const writer = createExclusivePet(
+            PetType.blackDog,
+            PetColor.black,
+            'Zane',
+        );
+        const other = createExclusivePet(
+            PetType.puddingDog,
+            PetColor.yellow,
+            'Luna',
+        );
+        writer.pet.recoverState({ currentStateEnum: States.sitIdle });
+        writer.pet.noticeEditorWriting();
+        writer.pet.positionLeft(0);
+        other.pet.positionLeft(10);
+        writer.pet.showSpeechBubble('❤️', 1);
+        const collection = new pets.PetCollection();
+        collection.push(
+            new pets.PetElement(
+                writer.image,
+                document.createElement('div'),
+                writer.speech,
+                writer.pet,
+                PetColor.black,
+                PetType.blackDog,
+            ),
+        );
+        collection.push(
+            new pets.PetElement(
+                other.image,
+                document.createElement('div'),
+                other.speech,
+                other.pet,
+                PetColor.yellow,
+                PetType.puddingDog,
+            ),
+        );
+        collection.seekNewFriends();
+        assert.strictEqual(writer.speech.textContent, '你在寫東西');
+        assert.strictEqual(writer.speech.style.display, 'block');
+        assert.strictEqual(writer.pet.currentStateEnum, States.writingNotice);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        assert.strictEqual(writer.speech.textContent, '你在寫東西');
+        assert.strictEqual(writer.speech.style.display, 'block');
     });
 
     test('Other pets ignore the edit', () => {
@@ -2429,6 +2513,11 @@ suite('Editor Text Change Test Suite', () => {
         edit.insert(hidden.uri, new vscode.Position(0, 0), 'z');
         await vscode.workspace.applyEdit(edit);
         subscription.dispose();
+        // A newer VS Code may reveal the untitled document while applying
+        // the edit. Close it again so the check is about a hidden document.
+        await vscode.commands.executeCommand(
+            'workbench.action.closeAllEditors',
+        );
         assert.ok(hiddenEvent);
         assert.strictEqual(
             vscode.window.visibleTextEditors.some(
