@@ -55,6 +55,17 @@ export interface IPetType {
     isPlaying: boolean;
 
     showSpeechBubble(message: string, duration: number): void;
+    pendingTreats: number;
+    showLocalReaction(reaction: string): boolean;
+    showReminder(text: string): boolean;
+    beginFocus(): boolean;
+    endFocus(completed: boolean): boolean;
+    /** Timer finished after the pose was lost. Still shows 「專注完成」 and keeps one treat. */
+    rewardFocus(): boolean;
+    giveTreat(): boolean;
+    feedTreat(): boolean;
+    /** Drop one unfed snack. 飽食 does not change. */
+    dropTreat(): boolean;
     noticeEditorWriting(): boolean;
     remove(): void;
 }
@@ -71,6 +82,9 @@ export class PetInstanceState {
     // Leftover lie and walk time are kept apart, so a short lie still adds up.
     lieProgressMs?: number;
     moveProgressMs?: number;
+    focusProgressMs?: number;
+    // Snacks from a finished focus timer. 飽食 rises only when one is fed.
+    pendingTreats?: number;
     // 口渴, 健康, 金錢, and 等級. 金錢 and 等級 are not capped at 100.
     thirst?: number;
     health?: number;
@@ -98,6 +112,12 @@ export class PetElementState {
 export class PetPanelState {
     petStates: Array<PetElementState> | undefined;
     petCounter: number | undefined;
+    /** The one focus timer was running when the panel last saved. */
+    focusPose?: boolean;
+    /** The focus session that already gave its one treat. */
+    lastFocusReward?: number;
+    /** That treat was eaten here. A dropped copy does not set this. */
+    eatenFocusReward?: number;
 }
 
 export enum HorizontalDirection {
@@ -134,6 +154,7 @@ export const enum States {
     chase = 'chase',
     chaseFriend = 'chase-friend',
     chaseCursor = 'chase-cursor',
+    focus = 'focus',
     standRight = 'stand-right',
     standLeft = 'stand-left',
     writingNotice = 'writing-notice',
@@ -260,6 +281,8 @@ export function resolveState(state: string, pet: IPetType): IState {
             return new IdleWithBallState(pet);
         case States.chaseFriend:
             return new ChaseFriendState(pet);
+        case States.focus:
+            return new FocusState(pet);
         case States.standRight:
             return new StandRightState(pet);
         case States.standLeft:
@@ -621,6 +644,22 @@ function wallFacing(
 }
 
 type ChasePhase = 'run' | 'lie' | 'scratch' | 'alert';
+
+/** Standing still on the existing idle sprite until the one focus timer ends. */
+export class FocusState implements IState {
+    label = States.focus;
+    spriteLabel = 'idle';
+    horizontalDirection = HorizontalDirection.natural;
+    pet: IPetType;
+
+    constructor(pet: IPetType) {
+        this.pet = pet;
+    }
+
+    nextFrame(): FrameResult {
+        return FrameResult.stateContinue;
+    }
+}
 
 export class ChaseCursorState implements IState {
     label = States.chaseCursor;

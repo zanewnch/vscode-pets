@@ -1,3 +1,9 @@
+import {
+    BUBBLE_MS,
+    LINE_FED,
+    LINE_FOCUS_DONE,
+    TREAT_SATIETY,
+} from '../common/reactions';
 import { BasePetType } from './basepettype';
 import {
     CURE_HEALTH,
@@ -37,7 +43,7 @@ export const SATIETY_MS_PER_POINT = 60_000;
 
 /**
  * 精力 gains one point per 30s of the lie animation and loses one point
- * per 30s of walk, walk_fast, or run.
+ * per 30s of walk, walk_fast, run, or focus.
  */
 export const ENERGY_MS_PER_POINT = 30_000;
 
@@ -63,6 +69,7 @@ export interface VitalsRecord {
     satietyProgressMs?: number;
     lieProgressMs?: number;
     moveProgressMs?: number;
+    focusProgressMs?: number;
     thirst?: number;
     health?: number;
     money?: number;
@@ -91,21 +98,24 @@ function progressMs(value: number | undefined): number {
     return value;
 }
 
-/** lie restores 精力. walk, walk_fast, and run spend it. Other sprites do neither. */
-function energyBucket(sprite: string): 'lie' | 'move' | 'none' {
+/** lie restores 精力. walk, walk_fast, run, and focus spend it. */
+function energyBucket(sprite: string): 'lie' | 'move' | 'focus' | 'none' {
     if (sprite === 'lie') {
         return 'lie';
     }
     if (sprite === 'walk' || sprite === 'walk_fast' || sprite === 'run') {
         return 'move';
     }
+    if (sprite === 'focus') {
+        return 'focus';
+    }
     return 'none';
 }
 
 /**
  * Numbers for one 小黑狗 or 布丁狗.
- * Time changes 飽食, 口渴, 健康 (while 飽食 is low), and 精力.
- * 好感 changes when work finishes or the dog is put down.
+ * Time changes 飽食, 口渴, 健康 (while 飽食 is low), and 精力 (focus also spends 精力).
+ * A treat raises 飽食 only when fed. 好感 changes when work finishes or the dog is put down.
  * 金錢 and 等級 change when work finishes.
  */
 export class PetVitals {
@@ -121,6 +131,7 @@ export class PetVitals {
     private satietyMs = 0;
     private lieMs = 0;
     private moveMs = 0;
+    private focusMs = 0;
     private thirstMs = 0;
     private healthMs = 0;
     private workMs = 0;
@@ -257,12 +268,14 @@ export class PetVitals {
         this.satietyMs = progressMs(state.satietyProgressMs);
         this.lieMs = progressMs(state.lieProgressMs);
         this.moveMs = progressMs(state.moveProgressMs);
+        this.focusMs = progressMs(state.focusProgressMs);
         this.thirstMs = progressMs(state.thirstProgressMs);
         this.healthMs = progressMs(state.healthProgressMs);
         this.workMs = progressMs(state.workProgressMs);
         this.foldSatiety();
         this.foldLie();
         this.foldMove();
+        this.foldFocus();
         this.foldThirst();
         this.foldHealth();
         this.foldWork();
@@ -285,6 +298,7 @@ export class PetVitals {
             satietyProgressMs: this.satietyMs,
             lieProgressMs: this.lieMs,
             moveProgressMs: this.moveMs,
+            focusProgressMs: this.focusMs,
             thirst: this.thirst,
             health: this.health,
             money: this.money,
@@ -294,6 +308,14 @@ export class PetVitals {
             healthProgressMs: this.healthMs,
             workProgressMs: this.workMs,
         };
+    }
+
+    /** Adds 飽食 immediately. Time decay keeps its own remainder. */
+    grantSatiety(points: number): void {
+        if (!Number.isFinite(points) || points <= 0) {
+            return;
+        }
+        this.satiety = clampVital(this.satiety + Math.trunc(points));
     }
 
     private passTime(elapsedMs: number): void {
@@ -349,6 +371,11 @@ export class PetVitals {
         if (bucket === 'move') {
             this.moveMs += elapsedMs;
             this.foldMove();
+            return;
+        }
+        if (bucket === 'focus') {
+            this.focusMs += elapsedMs;
+            this.foldFocus();
         }
     }
 
@@ -376,6 +403,15 @@ export class PetVitals {
             return;
         }
         this.moveMs -= points * ENERGY_MS_PER_POINT;
+        this.energy = clampVital(this.energy - points);
+    }
+
+    private foldFocus(): void {
+        const points = Math.floor(this.focusMs / ENERGY_MS_PER_POINT);
+        if (points <= 0) {
+            return;
+        }
+        this.focusMs -= points * ENERGY_MS_PER_POINT;
         this.energy = clampVital(this.energy - points);
     }
 
@@ -487,8 +523,45 @@ export abstract class VitalsPet extends BasePetType {
             return;
         }
         this.illnessAnnounced = false;
-        this.vitals.observe(this.currentState.spriteLabel);
+        const sprite =
+            this.currentStateEnum === States.focus
+                ? 'focus'
+                : this.currentState.spriteLabel;
+        this.vitals.observe(sprite);
         super.nextFrame();
+    }
+
+    giveTreat(): boolean {
+        this.pendingTreats += 1;
+        return true;
+    }
+
+    rewardFocus(): boolean {
+        this.showFixedLine(LINE_FOCUS_DONE, BUBBLE_MS);
+        return true;
+    }
+
+    feedTreat(): boolean {
+        if (this.pendingTreats <= 0) {
+            return false;
+        }
+        this.pendingTreats -= 1;
+        const sprite =
+            this.currentStateEnum === States.focus
+                ? 'focus'
+                : this.currentState.spriteLabel;
+        this.vitals.observe(sprite);
+        this.vitals.grantSatiety(TREAT_SATIETY);
+        this.showFixedLine(LINE_FED, BUBBLE_MS);
+        return true;
+    }
+
+    dropTreat(): boolean {
+        if (this.pendingTreats <= 0) {
+            return false;
+        }
+        this.pendingTreats -= 1;
+        return true;
     }
 
     get canChase(): boolean {
