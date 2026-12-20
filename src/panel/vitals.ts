@@ -5,7 +5,33 @@ import {
     TREAT_SATIETY,
 } from '../common/reactions';
 import { BasePetType } from './basepettype';
-import { IPetType, PetInstanceState, States } from './states';
+import {
+    CURE_HEALTH,
+    HEALTH_START,
+    LEVEL_MINUTES,
+    LEVEL_START,
+    MONEY_START,
+    PUT_DOWN_AFFECTION,
+    SATIETY_LOW,
+    THIRST_START,
+    WORK_AFFECTION,
+    BUBBLE_DONE,
+    BUBBLE_SICK,
+    BUBBLE_YUM,
+    landingSurface,
+    nextSpeechLine,
+    workMinutes,
+} from './care';
+import {
+    ClimbToLedgeState,
+    FrameResult,
+    IPetType,
+    PetInstanceState,
+    resolveState,
+    SettleFallState,
+    States,
+    StillSpriteState,
+} from './states';
 
 /** Whole points. 飽食, 精力, and 好感 all use this range and start in the middle. */
 export const VITAL_MIN = 0;
@@ -30,6 +56,10 @@ export const ENERGY_LIVE_MS = 2_000;
 const SATIETY_LABEL = '飽食';
 const ENERGY_LABEL = '精力';
 const AFFECTION_LABEL = '好感';
+const THIRST_LABEL = '口渴';
+const HEALTH_LABEL = '健康';
+const MONEY_LABEL = '金錢';
+const LEVEL_LABEL = '等級';
 
 export interface VitalsRecord {
     satiety?: number;
@@ -40,6 +70,14 @@ export interface VitalsRecord {
     lieProgressMs?: number;
     moveProgressMs?: number;
     focusProgressMs?: number;
+    thirst?: number;
+    health?: number;
+    money?: number;
+    level?: number;
+    xp?: number;
+    thirstProgressMs?: number;
+    healthProgressMs?: number;
+    workProgressMs?: number;
 }
 
 function clampVital(value: number): number {
@@ -75,19 +113,29 @@ function energyBucket(sprite: string): 'lie' | 'move' | 'focus' | 'none' {
 }
 
 /**
- * 飽食, 精力, and 好感 for one 小黑狗 or 布丁狗.
- * 好感 is stored and shown. Focus spends 精力. A treat raises 飽食 only when fed.
+ * Numbers for one 小黑狗 or 布丁狗.
+ * Time changes 飽食, 口渴, 健康 (while 飽食 is low), and 精力 (focus also spends 精力).
+ * A treat raises 飽食 only when fed. 好感 changes when work finishes or the dog is put down.
+ * 金錢 and 等級 change when work finishes.
  */
 export class PetVitals {
     satiety = VITAL_START;
     energy = VITAL_START;
     affection = VITAL_START;
+    thirst = THIRST_START;
+    health = HEALTH_START;
+    money = MONEY_START;
+    level = LEVEL_START;
 
     private updatedAt: number;
     private satietyMs = 0;
     private lieMs = 0;
     private moveMs = 0;
     private focusMs = 0;
+    private thirstMs = 0;
+    private healthMs = 0;
+    private workMs = 0;
+    private xp = 0;
 
     constructor(now = Date.now()) {
         this.updatedAt = now;
@@ -117,8 +165,51 @@ export class PetVitals {
             energyMs === undefined
                 ? Math.min(satietyElapsed, ENERGY_LIVE_MS)
                 : Math.max(0, energyMs);
-        this.addSatiety(satietyElapsed);
+        this.passTime(satietyElapsed);
         this.addEnergy(sprite, played);
+    }
+
+    isIll(): boolean {
+        return this.satiety < SATIETY_LOW;
+    }
+
+    /** Snack or water. 飽食 rises. A drink also lowers 口渴. */
+    applyTreat(gain: { satiety: number; thirst: number }): void {
+        const wasIll = this.isIll();
+        this.satiety = clampVital(this.satiety + gain.satiety);
+        this.thirst = clampVital(this.thirst + gain.thirst);
+        if (wasIll && !this.isIll()) {
+            this.health = clampVital(this.health + CURE_HEALTH);
+        }
+    }
+
+    /** Work pose spends 精力. Idle outside of work does not. */
+    spendWork(elapsedMs: number): void {
+        if (elapsedMs <= 0) {
+            return;
+        }
+        this.workMs += elapsedMs;
+        const points = Math.floor(this.workMs / ENERGY_MS_PER_POINT);
+        if (points <= 0) {
+            return;
+        }
+        this.workMs -= points * ENERGY_MS_PER_POINT;
+        this.energy = clampVital(this.energy - points);
+    }
+
+    notePutDown(): void {
+        this.affection = clampVital(this.affection + PUT_DOWN_AFFECTION);
+    }
+
+    rewardWork(minutes: number): void {
+        const gained = Math.max(1, Math.trunc(minutes));
+        this.affection = clampVital(this.affection + WORK_AFFECTION);
+        this.money = Math.max(0, this.money + gained);
+        this.xp += gained;
+        while (this.xp >= LEVEL_MINUTES) {
+            this.xp -= LEVEL_MINUTES;
+            this.level += 1;
+        }
     }
 
     /**
@@ -131,7 +222,7 @@ export class PetVitals {
         }
         const elapsed = now - this.updatedAt;
         this.updatedAt = now;
-        this.addSatiety(elapsed);
+        this.passTime(elapsed);
     }
 
     restore(state: VitalsRecord, now = Date.now()): void {
@@ -139,6 +230,11 @@ export class PetVitals {
             isStoredVital(state.satiety) ||
             isStoredVital(state.energy) ||
             isStoredVital(state.affection) ||
+            isStoredVital(state.thirst) ||
+            isStoredVital(state.health) ||
+            isStoredVital(state.money) ||
+            isStoredVital(state.level) ||
+            isStoredVital(state.xp) ||
             (typeof state.vitalsUpdatedAt === 'number' &&
                 Number.isFinite(state.vitalsUpdatedAt));
         // Animation recovery must not wipe numbers that were not saved.
@@ -154,19 +250,41 @@ export class PetVitals {
         if (isStoredVital(state.affection)) {
             this.affection = clampVital(state.affection);
         }
+        if (isStoredVital(state.thirst)) {
+            this.thirst = clampVital(state.thirst);
+        }
+        if (isStoredVital(state.health)) {
+            this.health = clampVital(state.health);
+        }
+        if (isStoredVital(state.money)) {
+            this.money = Math.max(0, Math.trunc(state.money));
+        }
+        if (isStoredVital(state.level)) {
+            this.level = Math.max(LEVEL_START, Math.trunc(state.level));
+        }
+        if (isStoredVital(state.xp)) {
+            this.xp = Math.max(0, Math.trunc(state.xp));
+        }
         this.satietyMs = progressMs(state.satietyProgressMs);
         this.lieMs = progressMs(state.lieProgressMs);
         this.moveMs = progressMs(state.moveProgressMs);
         this.focusMs = progressMs(state.focusProgressMs);
+        this.thirstMs = progressMs(state.thirstProgressMs);
+        this.healthMs = progressMs(state.healthProgressMs);
+        this.workMs = progressMs(state.workProgressMs);
         this.foldSatiety();
         this.foldLie();
         this.foldMove();
         this.foldFocus();
+        this.foldThirst();
+        this.foldHealth();
+        this.foldWork();
         if (
             typeof state.vitalsUpdatedAt === 'number' &&
             Number.isFinite(state.vitalsUpdatedAt)
         ) {
-            this.addSatiety(now - state.vitalsUpdatedAt);
+            // Same hidden gap as catchUpSatiety: 飽食, 口渴, and 健康.
+            this.passTime(now - state.vitalsUpdatedAt);
         }
         this.updatedAt = now;
     }
@@ -181,6 +299,14 @@ export class PetVitals {
             lieProgressMs: this.lieMs,
             moveProgressMs: this.moveMs,
             focusProgressMs: this.focusMs,
+            thirst: this.thirst,
+            health: this.health,
+            money: this.money,
+            level: this.level,
+            xp: this.xp,
+            thirstProgressMs: this.thirstMs,
+            healthProgressMs: this.healthMs,
+            workProgressMs: this.workMs,
         };
     }
 
@@ -190,6 +316,38 @@ export class PetVitals {
             return;
         }
         this.satiety = clampVital(this.satiety + Math.trunc(points));
+    }
+
+    private passTime(elapsedMs: number): void {
+        if (elapsedMs <= 0) {
+            return;
+        }
+        const illMs = this.illDuration(elapsedMs);
+        this.addSatiety(elapsedMs);
+        this.addThirst(elapsedMs);
+        this.addHealthDrain(illMs);
+    }
+
+    /**
+     * 健康 falls only while 飽食 is already in the low band.
+     * Time before the crossing does not count.
+     */
+    private illDuration(elapsedMs: number): number {
+        if (this.isIll()) {
+            return elapsedMs;
+        }
+        const pointsUntilIll = this.satiety - (SATIETY_LOW - 1);
+        if (pointsUntilIll <= 0) {
+            return elapsedMs;
+        }
+        const msUntilIll =
+            SATIETY_MS_PER_POINT -
+            this.satietyMs +
+            (pointsUntilIll - 1) * SATIETY_MS_PER_POINT;
+        if (elapsedMs <= msUntilIll) {
+            return 0;
+        }
+        return elapsedMs - msUntilIll;
     }
 
     private addSatiety(elapsedMs: number): void {
@@ -256,6 +414,49 @@ export class PetVitals {
         this.focusMs -= points * ENERGY_MS_PER_POINT;
         this.energy = clampVital(this.energy - points);
     }
+
+    private addThirst(elapsedMs: number): void {
+        if (elapsedMs <= 0) {
+            return;
+        }
+        this.thirstMs += elapsedMs;
+        this.foldThirst();
+    }
+
+    private addHealthDrain(elapsedMs: number): void {
+        if (elapsedMs <= 0) {
+            return;
+        }
+        this.healthMs += elapsedMs;
+        this.foldHealth();
+    }
+
+    private foldThirst(): void {
+        const points = Math.floor(this.thirstMs / SATIETY_MS_PER_POINT);
+        if (points <= 0) {
+            return;
+        }
+        this.thirstMs -= points * SATIETY_MS_PER_POINT;
+        this.thirst = clampVital(this.thirst + points);
+    }
+
+    private foldHealth(): void {
+        const points = Math.floor(this.healthMs / SATIETY_MS_PER_POINT);
+        if (points <= 0) {
+            return;
+        }
+        this.healthMs -= points * SATIETY_MS_PER_POINT;
+        this.health = clampVital(this.health - points);
+    }
+
+    private foldWork(): void {
+        const points = Math.floor(this.workMs / ENERGY_MS_PER_POINT);
+        if (points <= 0) {
+            return;
+        }
+        this.workMs -= points * ENERGY_MS_PER_POINT;
+        this.energy = clampVital(this.energy - points);
+    }
 }
 
 export function hasVitals(
@@ -276,7 +477,7 @@ export function formatRollCall(pet: {
         return greeting;
     }
     const vitals = pet.pet.vitals;
-    return `${greeting} ${SATIETY_LABEL} ${vitals.satiety} ${ENERGY_LABEL} ${vitals.energy} ${AFFECTION_LABEL} ${vitals.affection}`;
+    return `${greeting} ${SATIETY_LABEL} ${vitals.satiety} ${ENERGY_LABEL} ${vitals.energy} ${AFFECTION_LABEL} ${vitals.affection} ${THIRST_LABEL} ${vitals.thirst} ${HEALTH_LABEL} ${vitals.health} ${MONEY_LABEL} ${vitals.money} ${LEVEL_LABEL} ${vitals.level}`;
 }
 
 /**
@@ -297,11 +498,31 @@ export function rollCallLine(
     return formatRollCall(pet);
 }
 
+type CareMode = 'free' | 'carry' | 'fall' | 'climb' | 'work' | 'feed';
+
 /** 小黑狗 and 布丁狗. Other pets do not carry these numbers. */
 export abstract class VitalsPet extends BasePetType {
     readonly vitals = new PetVitals();
+    private mode: CareMode = 'free';
+    private workUntil = 0;
+    private workDurationMs = 0;
+    private lastWorkAt = 0;
+    private paidWorkUntil = 0;
+    private speechIndex = 0;
+    private illnessAnnounced = false;
 
     nextFrame() {
+        if (this.mode !== 'free') {
+            this.stepMode();
+            return;
+        }
+        if (this.vitals.isIll()) {
+            this.enterIllness();
+            this.vitals.observe('lie');
+            this.renderFrame();
+            return;
+        }
+        this.illnessAnnounced = false;
         const sprite =
             this.currentStateEnum === States.focus
                 ? 'focus'
@@ -343,15 +564,248 @@ export abstract class VitalsPet extends BasePetType {
         return true;
     }
 
+    get canChase(): boolean {
+        if (this.mode !== 'free' || this.vitals.isIll()) {
+            return false;
+        }
+        return super.canChase;
+    }
+
+    get canSwipe(): boolean {
+        if (this.mode !== 'free' || this.vitals.isIll()) {
+            return false;
+        }
+        return super.canSwipe;
+    }
+
+    chase(
+        ballState: Parameters<BasePetType['chase']>[0],
+        canvas: Parameters<BasePetType['chase']>[1],
+    ) {
+        if (!this.canChase) {
+            return;
+        }
+        super.chase(ballState, canvas);
+    }
+
+    feed(treat: { satiety: number; thirst: number }): boolean {
+        if (this.mode !== 'free' && this.mode !== 'feed') {
+            return false;
+        }
+        this.vitals.applyTreat(treat);
+        this.illnessAnnounced = false;
+        this.showSpeechBubble(BUBBLE_YUM);
+        this.holdState = this.currentState;
+        this.holdStateEnum = this.currentStateEnum;
+        this.currentState = resolveState(States.swipe, this);
+        this.currentStateEnum = States.swipe;
+        this.mode = 'feed';
+        return true;
+    }
+
+    startWork(durationMs: number, now = Date.now()): boolean {
+        if (this.mode !== 'free' || this.vitals.isIll()) {
+            return false;
+        }
+        if (!Number.isFinite(durationMs) || durationMs <= 0) {
+            return false;
+        }
+        this.mode = 'work';
+        this.workDurationMs = durationMs;
+        this.workUntil = now + durationMs;
+        this.lastWorkAt = now;
+        this.holdStill(States.sitIdle, 'idle');
+        return true;
+    }
+
+    startClimb(): boolean {
+        if (this.mode !== 'free' || this.vitals.isIll() || this.isOnLedge) {
+            return false;
+        }
+        this.mode = 'climb';
+        this.currentState = new ClimbToLedgeState(this);
+        this.currentStateEnum = States.walkRight;
+        return true;
+    }
+
+    speak(): void {
+        const spoken = nextSpeechLine(this.speechIndex);
+        this.speechIndex = spoken.next;
+        this.showSpeechText(spoken.line);
+    }
+
+    beginCarry(left: number, bottom: number): boolean {
+        if (
+            this.mode === 'work' ||
+            this.mode === 'climb' ||
+            this.mode === 'fall' ||
+            this.mode === 'feed'
+        ) {
+            return false;
+        }
+        this.mode = 'carry';
+        this.positionLeft(left);
+        this.positionBottom(bottom);
+        this.holdStill(States.sitIdle, 'idle');
+        return true;
+    }
+
+    dragCarry(left: number, bottom: number): void {
+        if (this.mode !== 'carry') {
+            return;
+        }
+        this.positionLeft(left);
+        this.positionBottom(bottom);
+    }
+
+    dropCarry(left: number, bottom: number): boolean {
+        if (this.mode !== 'carry') {
+            return false;
+        }
+        this.positionLeft(left);
+        this.positionBottom(bottom);
+        const land = landingSurface(left, this.width, bottom, this.floor);
+        this.currentState = new SettleFallState(this, land.bottom, land.ledge);
+        this.currentStateEnum = States.sitIdle;
+        this.mode = 'fall';
+        return true;
+    }
+
     getState(): PetInstanceState {
-        return {
+        const state: PetInstanceState = {
             ...super.getState(),
             ...this.vitals.snapshot(),
         };
+        if (this.mode === 'work') {
+            state.workUntil = this.workUntil;
+            state.workDurationMs = this.workDurationMs;
+        }
+        return state;
     }
 
     recoverState(state: PetInstanceState) {
         super.recoverState(state);
         this.vitals.restore(state);
+        if (typeof state.workUntil !== 'number') {
+            return;
+        }
+        const duration = state.workDurationMs ?? 60_000;
+        if (state.workUntil > Date.now()) {
+            this.mode = 'work';
+            this.workUntil = state.workUntil;
+            this.workDurationMs = duration;
+            this.lastWorkAt = Date.now();
+            this.holdStill(States.sitIdle, 'idle');
+            return;
+        }
+        if (this.paidWorkUntil === state.workUntil) {
+            return;
+        }
+        this.paidWorkUntil = state.workUntil;
+        this.vitals.rewardWork(workMinutes(duration));
+        this.showSpeechBubble(BUBBLE_DONE);
+    }
+
+    private stepMode(): void {
+        if (this.mode === 'carry') {
+            this.vitals.observe('idle');
+            this.renderFrame();
+            return;
+        }
+        if (this.mode === 'fall') {
+            this.vitals.observe('idle');
+            const result = this.stepHeldFrame();
+            if (result === FrameResult.stateComplete) {
+                this.vitals.notePutDown();
+                this.mode = 'free';
+                this.finishPose();
+            }
+            return;
+        }
+        if (this.mode === 'climb') {
+            this.vitals.observe('walk');
+            const result = this.stepHeldFrame();
+            if (result === FrameResult.stateComplete) {
+                this.mode = 'free';
+                this.finishPose();
+            }
+            return;
+        }
+        if (this.mode === 'work') {
+            const now = Date.now();
+            const delta = Math.min(
+                ENERGY_LIVE_MS,
+                Math.max(0, now - this.lastWorkAt),
+            );
+            this.lastWorkAt = now;
+            this.vitals.spendWork(delta);
+            this.vitals.observe('idle');
+            this.stepHeldFrame();
+            if (now >= this.workUntil) {
+                this.mode = 'free';
+                this.paidWorkUntil = this.workUntil;
+                this.vitals.rewardWork(workMinutes(this.workDurationMs));
+                this.showSpeechBubble(BUBBLE_DONE);
+                this.finishPose();
+            }
+            return;
+        }
+        if (this.mode === 'feed') {
+            this.vitals.observe('swipe');
+            const result = this.stepHeldFrame();
+            if (result === FrameResult.stateComplete) {
+                this.mode = 'free';
+                this.finishFeed();
+            }
+        }
+    }
+
+    private finishFeed(): void {
+        if (this.vitals.isIll()) {
+            this.enterIllness();
+            this.renderFrame();
+            return;
+        }
+        const held = this.holdStateEnum;
+        if (
+            this.holdState &&
+            held &&
+            this.sequence.sequenceStates.some((node) => node.state === held)
+        ) {
+            this.currentState = this.holdState;
+            this.currentStateEnum = held;
+        } else {
+            this.currentStateEnum = States.sitIdle;
+            this.currentState = resolveState(States.sitIdle, this);
+        }
+        this.holdState = undefined;
+        this.holdStateEnum = undefined;
+        this.renderFrame();
+    }
+
+    private finishPose(): void {
+        if (this.vitals.isIll()) {
+            this.enterIllness();
+            this.renderFrame();
+            return;
+        }
+        this.currentStateEnum = States.sitIdle;
+        this.currentState = resolveState(States.sitIdle, this);
+        this.renderFrame();
+    }
+
+    private enterIllness(): void {
+        if (this.currentState.spriteLabel !== 'lie') {
+            this.holdStill(States.lie, 'lie');
+        }
+        if (!this.illnessAnnounced) {
+            this.showSpeechBubble(BUBBLE_SICK);
+            this.illnessAnnounced = true;
+        }
+    }
+
+    private holdStill(label: States, sprite: string): void {
+        this.currentState = new StillSpriteState(this, label, sprite);
+        this.currentStateEnum = label;
     }
 }

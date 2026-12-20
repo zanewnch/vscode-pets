@@ -20,12 +20,18 @@ import {
     ChaseCursorState,
     FocusState,
     HorizontalDirection,
+    VerticalDirection,
     FrameResult,
     WritingNoticeState,
     EDITOR_WRITING_LINE,
     getPointerClientX,
 } from './states';
-import { floorSurface, LEDGE, mayStandOnLedge } from './ledge';
+import {
+    floorSurface,
+    HorizontalSurface,
+    LEDGE,
+    mayStandOnLedge,
+} from './ledge';
 
 export class InvalidStateError extends Error {
     fromState: States;
@@ -178,11 +184,29 @@ export abstract class BasePetType implements IPetType {
         return this._floor;
     }
 
+    get bodyWidth(): number {
+        return Math.max(this.width, this.calculateSpriteWidth(this._size));
+    }
+
+    get ceiling(): number {
+        const top = window.innerHeight - this.calculateSpriteWidth(this._size);
+        return Math.max(this._floor, top);
+    }
+
     get surface() {
         if (this._onLedge) {
             return LEDGE;
         }
         return floorSurface(this._floor);
+    }
+
+    savedPosition(): { left: number; bottom: number } {
+        // Chase is not stored. Persist the floor or ledge the pet returns to,
+        // so a reload does not treat the in-air sprite as its home surface.
+        if (this.currentStateEnum !== States.chaseCursor) {
+            return { left: this._left, bottom: this._bottom };
+        }
+        return this.surfaceAnchor();
     }
 
     considerLedge(allowInitialPlacement: boolean): void {
@@ -197,6 +221,18 @@ export abstract class BasePetType implements IPetType {
             this._onLedge = true;
             this.positionBottom(LEDGE.bottom);
         }
+    }
+
+    landOn(surface: HorizontalSurface): void {
+        this._onLedge =
+            mayStandOnLedge(this.label) &&
+            surface.left === LEDGE.left &&
+            surface.right === LEDGE.right &&
+            surface.bottom === LEDGE.bottom;
+        const maxLeft = Math.max(surface.left, surface.right - this.bodyWidth);
+        const clamped = Math.min(Math.max(this._left, surface.left), maxLeft);
+        this.positionLeft(clamped);
+        this.positionBottom(surface.bottom);
     }
 
     get hello(): string {
@@ -225,6 +261,7 @@ export abstract class BasePetType implements IPetType {
                 this.currentStateEnum,
             pendingTreats:
                 this.pendingTreats > 0 ? this.pendingTreats : undefined,
+            ...(this._onLedge ? { onLedge: true } : {}),
         };
     }
 
@@ -272,7 +309,41 @@ export abstract class BasePetType implements IPetType {
         this._friend = friend;
     }
 
+    occupyLedge(): void {
+        this._onLedge = true;
+        this.positionBottom(LEDGE.bottom);
+        const maxLeft = Math.max(LEDGE.left, LEDGE.right - this.width);
+        if (this._left < LEDGE.left) {
+            this.positionLeft(LEDGE.left);
+        } else if (this._left > maxLeft) {
+            this.positionLeft(maxLeft);
+        }
+    }
+
+    leaveLedge(): void {
+        this._onLedge = false;
+    }
+
+    get isOnLedge(): boolean {
+        return this._onLedge;
+    }
+
+    protected renderFrame(): void {
+        this.faceCurrentFrame();
+        this.setAnimation(this.currentState.spriteLabel);
+    }
+
+    protected stepHeldFrame(): FrameResult {
+        this.renderFrame();
+        return this.currentState.nextFrame();
+    }
+
     recoverState(state: PetInstanceState) {
+        // Older saves have no flag. considerLedge already kept a cat,
+        // totoro, or squirrel that was standing on the ledge.
+        if (state.onLedge === true) {
+            this._onLedge = true;
+        }
         // Pet may not have the recovered state in its sequence, leading to an invalid state
         const recoveredStateEnum =
             state.currentStateEnum ?? this.sequence.startingState;
@@ -339,6 +410,15 @@ export abstract class BasePetType implements IPetType {
             }
         }, duration);
         this.speechTimer = timer;
+    }
+
+    /** User-written lines are text, not HTML. */
+    showSpeechText(message: string, duration: number = 3000) {
+        this.speech.textContent = message;
+        this.speech.style.display = 'block';
+        setTimeout(() => {
+            this.hideSpeechBubble();
+        }, duration);
     }
 
     hideSpeechBubble() {
@@ -421,6 +501,22 @@ export abstract class BasePetType implements IPetType {
         this.holdState = undefined;
         this.holdStateEnum = undefined;
         this.hideSpeechBubble();
+    }
+
+    /**
+     * A ball or a running friend replaces a cursor chase, including one
+     * the writing pause is holding. Land on the floor or ledge first.
+     * The pause still resumes that chase when it ends by itself.
+     */
+    private endCursorChaseForTakeover() {
+        const chasingCursor =
+            this.currentStateEnum === States.chaseCursor ||
+            (this.currentStateEnum === States.writingNotice &&
+                this.holdStateEnum === States.chaseCursor);
+        this.abandonWritingNotice();
+        if (chasingCursor) {
+            this.landOnSurface();
+        }
     }
 
     /**
@@ -517,17 +613,25 @@ export abstract class BasePetType implements IPetType {
     }
 
     chase(ballState: BallState, canvas: HTMLCanvasElement) {
-        this.abandonWritingNotice();
+        this.endCursorChaseForTakeover();
         this.currentStateEnum = States.chase;
         this.currentState = new ChaseState(this, ballState, canvas);
     }
 
     faceLeft() {
-        this.el.style.transform = 'scaleX(-1)';
+        this.applyHorizontalScale(-1);
     }
 
     faceRight() {
-        this.el.style.transform = 'scaleX(1)';
+        this.applyHorizontalScale(1);
+    }
+
+    private applyHorizontalScale(scaleX: number) {
+        const inverted =
+            this.currentState.verticalDirection === VerticalDirection.inverted;
+        this.el.style.transform = inverted
+            ? `scaleX(${scaleX}) scaleY(-1)`
+            : `scaleX(${scaleX})`;
     }
 
     setAnimation(face: string) {
@@ -674,7 +778,7 @@ export abstract class BasePetType implements IPetType {
                 this.friend?.isPlaying &&
                 !isStateAboveGround(this.currentStateEnum)
             ) {
-                this.abandonWritingNotice();
+                this.endCursorChaseForTakeover();
                 this.currentState = resolveState(States.chaseFriend, this);
                 this.currentStateEnum = States.chaseFriend;
                 return;
@@ -752,7 +856,59 @@ export abstract class BasePetType implements IPetType {
         ) {
             return this.sitOrTurn(fromState);
         }
+        const aerial = this.aerialSuccessor(fromState);
+        if (aerial) {
+            return aerial;
+        }
         return this.chooseNextState(fromState);
+    }
+
+    private hasSequenceState(state: States): boolean {
+        return this.sequence.sequenceStates.some(
+            (node) => node.state === state,
+        );
+    }
+
+    private aerialSuccessor(fromState: States): States | undefined {
+        if (
+            (fromState === States.climbWallLeft ||
+                fromState === States.climbWallRight) &&
+            this.bottom >= this.ceiling
+        ) {
+            const across =
+                fromState === States.climbWallLeft
+                    ? States.ceilingCrawlRight
+                    : States.ceilingCrawlLeft;
+            if (this.hasSequenceState(across)) {
+                return across;
+            }
+        }
+        if (
+            fromState !== States.ceilingCrawlLeft &&
+            fromState !== States.ceilingCrawlRight
+        ) {
+            return undefined;
+        }
+        const movingRight = fromState === States.ceilingCrawlRight;
+        const fall = movingRight ? States.jumpDownRight : States.jumpDownLeft;
+        const hang = movingRight ? States.wallHangRight : States.wallHangLeft;
+        if (this.aboveLedge() && this.hasSequenceState(fall)) {
+            return fall;
+        }
+        if (this.hasSequenceState(hang)) {
+            return hang;
+        }
+        if (this.hasSequenceState(fall)) {
+            return fall;
+        }
+        return undefined;
+    }
+
+    private aboveLedge(): boolean {
+        if (!mayStandOnLedge(this.label) || this.bottom <= LEDGE.bottom) {
+            return false;
+        }
+        return this.left >= LEDGE.left && this.left < LEDGE.right;
     }
 
     private isGroundLocomotion(state: States): boolean {
@@ -815,6 +971,7 @@ export abstract class BasePetType implements IPetType {
     }
 
     private resumeWander() {
+        this.landOnSurface();
         const saved = this.wanderState;
         const savedEnum = this.wanderStateEnum;
         this.wanderState = undefined;
@@ -834,7 +991,33 @@ export abstract class BasePetType implements IPetType {
         this.currentState = resolveState(this.currentStateEnum, this);
     }
 
+    private surfaceAnchor(): { left: number; bottom: number } {
+        const surface = this.surface;
+        const maxLeft = Math.max(surface.left, surface.right - this.width);
+        return {
+            left: Math.min(Math.max(this._left, surface.left), maxLeft),
+            bottom: surface.bottom,
+        };
+    }
+
+    private landOnSurface() {
+        const anchor = this.surfaceAnchor();
+        this.positionBottom(anchor.bottom);
+        if (anchor.left !== this.left) {
+            this.positionLeft(anchor.left);
+        }
+    }
+
     private faceCurrentFrame() {
+        const override = this.currentState.facingOverride;
+        if (override === HorizontalDirection.left) {
+            this.faceLeft();
+            return;
+        }
+        if (override === HorizontalDirection.right) {
+            this.faceRight();
+            return;
+        }
         const pointerX = getPointerClientX();
         if (
             pointerX !== undefined &&

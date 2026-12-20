@@ -19,7 +19,9 @@ import {
 } from './pets';
 import { PetElementState, PetPanelState, setPointerClientX } from './states';
 import { THEMES } from './themes';
-import { rollCallLine } from './vitals';
+import { setActiveContent, treatById } from './care';
+import { bindDogCare } from './care-input';
+import { VitalsPet, rollCallLine } from './vitals';
 import {
     dynamicThrowOff,
     dynamicThrowOn,
@@ -84,6 +86,9 @@ function startAnimations(
 
     collision.addEventListener('mouseover', handleMouseOver);
     collision.addEventListener('dblclick', handleDoubleClick);
+    if (pet instanceof VitalsPet) {
+        bindDogCare(collision, pet);
+    }
 }
 
 function addPetToPanel(
@@ -164,14 +169,15 @@ export function saveState(stateApi?: VscodeStateApi) {
     state.petStates = new Array();
 
     allPets.pets.forEach((petItem) => {
+        const anchor = petItem.pet.savedPosition();
         state.petStates?.push({
             petName: petItem.pet.name,
             petColor: petItem.color,
             petType: petItem.type,
             petState: petItem.pet.getState(),
             petFriend: petItem.pet.friend?.name ?? undefined,
-            elLeft: petItem.el.style.left,
-            elBottom: petItem.el.style.bottom,
+            elLeft: `${anchor.left}px`,
+            elBottom: `${anchor.bottom}px`,
         });
     });
     state.petCounter = petCounter;
@@ -275,7 +281,7 @@ function bindPointerListeners() {
     pointerListenersBound = true;
     // ball.ts assigns window.onmousemove while a throw is armed.
     document.addEventListener('mousemove', (event) => {
-        setPointerClientX(event.clientX);
+        setPointerClientX(event.clientX, event.clientY);
     });
     document.documentElement.addEventListener('mouseleave', () => {
         setPointerClientX(undefined);
@@ -708,6 +714,33 @@ export function petPanelApp(
                 saveState(stateApi);
                 break;
             }
+            case 'content-slot':
+                setActiveContent({
+                    phrases: stringList(message.phrases),
+                    items: itemList(message.items),
+                });
+                break;
+            case 'feed':
+                withDog(message, (dog) => {
+                    const treat = treatById(String(message.treatId ?? ''));
+                    if (treat) {
+                        dog.feed(treat);
+                    }
+                });
+                saveState(stateApi);
+                break;
+            case 'work':
+                withDog(message, (dog) => {
+                    dog.startWork(Number(message.durationMs));
+                });
+                saveState(stateApi);
+                break;
+            case 'climb':
+                withDog(message, (dog) => {
+                    dog.startClimb();
+                });
+                saveState(stateApi);
+                break;
         }
     };
     window.addEventListener('message', panelMessageListener);
@@ -729,4 +762,45 @@ export function petPanelApp(
             snacksLeft() ? '1' : '0'
         }`,
     });
+}
+
+function withDog(
+    message: { name?: string; type?: string; color?: string },
+    action: (dog: VitalsPet) => void,
+): void {
+    if (!message.name || !message.type || !message.color) {
+        return;
+    }
+    const found = allPets.locatePet(message.name, message.type, message.color);
+    if (found && found.pet instanceof VitalsPet) {
+        action(found.pet);
+    }
+}
+
+function stringList(value: unknown): string[] {
+    if (!Array.isArray(value)) {
+        return [];
+    }
+    return value.filter((entry): entry is string => typeof entry === 'string');
+}
+
+function itemList(value: unknown): { name: string; emoji: string }[] {
+    if (!Array.isArray(value)) {
+        return [];
+    }
+    const items: { name: string; emoji: string }[] = [];
+    for (const entry of value) {
+        if (!entry || typeof entry !== 'object') {
+            continue;
+        }
+        const record = entry as { name?: unknown; emoji?: unknown };
+        if (typeof record.name !== 'string' || record.name.length === 0) {
+            continue;
+        }
+        items.push({
+            name: record.name,
+            emoji: typeof record.emoji === 'string' ? record.emoji : '🍪',
+        });
+    }
+    return items;
 }
